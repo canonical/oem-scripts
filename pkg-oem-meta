@@ -516,6 +516,11 @@ License: GPL-3
             f.write(f"oem-flavour.cfg /usr/share/{meta}/\n")
         f.write(f"{source_file} /etc/apt/sources.list.d/\n")
 
+    with open("lintian-overrides", "w") as f:
+        f.write(f"{meta}: package-installs-apt-sources\n")
+        f.write(f"{meta}: unknown-field Modaliases\n")
+        f.write(f"{meta}: unknown-field Ubuntu-Oem-Kernel-Flavour")
+
     with open("modaliases", "w") as f:
         if "bios_id" in vars(args).keys():
             for bios_id in args.bios_id:
