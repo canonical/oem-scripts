@@ -893,6 +893,18 @@ GRUB_FLAVOUR_ORDER={grub_flavour}
     return True
 
 
+def download_file(url: str, filename: str) -> None:
+    # Use requests instead of wget because git.launchpad.net replies
+    # '421 Misdirected Request' to TLS clients without ALPN, e.g. GNU Wget.
+    debug(f"Downloading {url} to {filename}")
+    req = requests.get(url, timeout=60)
+    if req.status_code != 200:
+        critical(f"Fetching {url} failed with HTTP {req.status_code}.")
+        exit(1)
+    with open(filename, "w") as f:
+        f.write(req.text)
+
+
 # Python 3.9 supports this.
 def remove_prefix(s, prefix):
     return s[len(prefix) :] if s.startswith(prefix) else s
@@ -981,34 +993,22 @@ class BootstrapFromGit(OemMetaPkgInfo):
         self.get_kernel_flavour_meta()
 
     def get_version(self):
-        wget_changelog_command = (
-            "wget",
-            "-q",
-            "-O",
-            "changelog",
-            f"https://git.launchpad.net/~oem-solutions-engineers/pc-enablement/+git/oem-{self.project}-projects-meta/plain/debian/changelog?h={self.ubuntu_branch}",
-        )
+        changelog_url = f"https://git.launchpad.net/~oem-solutions-engineers/pc-enablement/+git/oem-{self.project}-projects-meta/plain/debian/changelog?h={self.ubuntu_branch}"
 
         with TemporaryDirectory() as tmpdir:
             os.chdir(tmpdir)
-            _run_command(wget_changelog_command)
+            download_file(changelog_url, "changelog")
             self.version, _, _ = _run_command(
                 ["dpkg-parsechangelog", "--show-field", "Version", "-l", "changelog"]
             )
 
     def get_kernel_flavour_meta(self):
-        wget_control_command = (
-            "wget",
-            "-q",
-            "-O",
-            "control",
-            f"https://git.launchpad.net/~oem-solutions-engineers/pc-enablement/+git/oem-{self.project}-projects-meta/plain/debian/control?h={self.ubuntu_branch}",
-        )
+        control_url = f"https://git.launchpad.net/~oem-solutions-engineers/pc-enablement/+git/oem-{self.project}-projects-meta/plain/debian/control?h={self.ubuntu_branch}"
 
         bootstrap_kernel_flavour = None
         with TemporaryDirectory() as tmpdir:
             os.chdir(tmpdir)
-            _run_command(wget_control_command)
+            download_file(control_url, "control")
             bootstrap_kernel_flavour, _, _ = _run_command(
                 ["grep", "^XB-Ubuntu-OEM-Kernel-Flavour", "control"]
             )
@@ -1246,33 +1246,21 @@ class OemFromGit(OemMetaPkgInfo):
         self.get_kernel_flavour_meta()
 
     def get_version(self):
-        wget_changelog_command = (
-            "wget",
-            "-q",
-            "-O",
-            "changelog",
-            f"https://git.launchpad.net/~oem-solutions-engineers/pc-enablement/+git/oem-{self.project}-projects-meta/plain/debian/changelog?h={self.oem_branch}",
-        )
+        changelog_url = f"https://git.launchpad.net/~oem-solutions-engineers/pc-enablement/+git/oem-{self.project}-projects-meta/plain/debian/changelog?h={self.oem_branch}"
 
         with TemporaryDirectory() as tmpdir:
             os.chdir(tmpdir)
-            _run_command(wget_changelog_command)
+            download_file(changelog_url, "changelog")
             self.version, _, _ = _run_command(
                 ["dpkg-parsechangelog", "--show-field", "Version", "-l", "changelog"]
             )
 
     def get_kernel_flavour_meta(self):
-        wget_control_command = (
-            "wget",
-            "-q",
-            "-O",
-            "control",
-            f"https://git.launchpad.net/~oem-solutions-engineers/pc-enablement/+git/oem-{self.project}-projects-meta/plain/debian/control?h={self.oem_branch}",
-        )
+        control_url = f"https://git.launchpad.net/~oem-solutions-engineers/pc-enablement/+git/oem-{self.project}-projects-meta/plain/debian/control?h={self.oem_branch}"
 
         with TemporaryDirectory() as tmpdir:
             os.chdir(tmpdir)
-            _run_command(wget_control_command)
+            download_file(control_url, "control")
             oem_kernel_flavour, _, _ = _run_command(
                 ["grep", "^XB-Ubuntu-OEM-Kernel-Flavour", "control"]
             )
