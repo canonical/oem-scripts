@@ -102,7 +102,7 @@ update.add_argument(
 )
 update.add_argument(
     "--assume-certified",
-    help="Assume the platform is Ubuntu certified.",
+    help="Assume the platform is Ubuntu certified and ignore certify-planning in PLATFORM_JSON.",
     action="store_true",
 )
 update.add_argument(
@@ -138,7 +138,7 @@ check.add_argument(
 )
 check.add_argument(
     "--assume-certified",
-    help="Assume the platform is Ubuntu certified.",
+    help="Assume the platform is Ubuntu certified and ignore certify-planning in PLATFORM_JSON.",
     action="store_true",
 )
 check.add_argument(
@@ -1332,19 +1332,20 @@ def read_from_template(metaPkgName, branchName, oemCodenameNogroup, deviceName, 
 def handle_bug(lp, args, handler, overwrite_args=None):
     args.json = json.load(args.json)
     certified = False
-    if (
-        args.ready
-        and args.json
-        and type(args.json) is dict
-        and len(args.json.get("certify-planning", [])) != 0
-        or args.assume_certified
-    ):
-        if args.json["certify-planning"]:
-            certified = True
-        else:
-            certified = False
+    # --assume-certified ignores certify-planning entirely.
+    if args.assume_certified:
+        certify_planning = []
+    else:
+        certify_planning = args.json.get("certify-planning", [])
+    # Without any certify-planning bug there is nothing to wait for, so a ready
+    # platform is treated as --assume-certified (oem-needs-upload is expected).
+    assume_certified = args.assume_certified or (args.ready and not certify_planning)
+    if assume_certified and not args.assume_certified:
+        info("No certify-planning bug in PLATFORM_JSON, assuming certified.")
+    if args.ready and certify_planning or assume_certified:
         project = args.json["project"]
-        for bug_id in args.json["certify-planning"]:
+        certified = bool(certify_planning)
+        for bug_id in certify_planning:
             # check if it's a JIRA bug
             if type(bug_id) is str and project.upper() in bug_id:
                 if get_jira_status(bug_id) != "Done":
@@ -1395,7 +1396,7 @@ def handle_bug(lp, args, handler, overwrite_args=None):
             "series": args.json["series"],
             "bug_number": bug_number,
             "certified": certified,
-            "assume_certified": args.assume_certified,
+            "assume_certified": assume_certified,
             "certified_hardwares": certified_hardwares,
         }
     )
