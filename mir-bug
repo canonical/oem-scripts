@@ -1339,12 +1339,12 @@ def handle_bug(lp, args, handler, overwrite_args=None):
         and len(args.json.get("certify-planning", [])) != 0
         or args.assume_certified
     ):
-        if args.json["certify-planning"]:
+        if "certify-planning" in args.json:
             certified = True
         else:
             certified = False
         project = args.json["project"]
-        for bug_id in args.json["certify-planning"]:
+        for bug_id in args.json.get("certify-planning", []):
             # check if it's a JIRA bug
             if type(bug_id) is str and project.upper() in bug_id:
                 if get_jira_status(bug_id) != "Done":
