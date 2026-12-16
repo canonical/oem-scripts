@@ -1,6 +1,9 @@
-from configparser import ConfigParser, Error as ConfigError
-from functools import lru_cache
+# ruff: noqa: N999
 import os
+from configparser import ConfigParser
+from configparser import Error as ConfigError
+from functools import lru_cache
+
 import requests
 
 JIRA_API_URL = "https://warthogs.atlassian.net/rest/api/2/"

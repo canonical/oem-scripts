@@ -1,4 +1,3 @@
-#! /usr/bin/env python3
 """Short OEM related scripts"""
 
 #
@@ -17,8 +16,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-from setuptools import setup, find_packages
 from debian.changelog import Changelog
+from setuptools import find_packages, setup
 
 with open("debian/changelog") as f:
     cl = Changelog(f)

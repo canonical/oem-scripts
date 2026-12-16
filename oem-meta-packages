@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 # Copyright (C) 2020  Canonical Ltd.
 # Author: Shih-Yuan Lee (FourDollars) <sylee@canonical.com>
 #
@@ -21,24 +20,28 @@ import argparse
 import collections
 import difflib
 import json
-import lazr
-import oem_scripts
+import logging
 import os
 import re
-import requests
+import sys
 import types
-
 from abc import ABCMeta, abstractmethod
-from apt import apt_pkg
 from configparser import ConfigParser
+from string import Template
+from tempfile import TemporaryDirectory
+
+import lazr
+import requests
+from apt import apt_pkg
 from distro_info import UbuntuDistroInfo
-from logging import debug, info, warning, error, critical
+from pydantic import BaseModel
+
+import oem_scripts
 from oem_scripts import ALLOWED_KERNEL_META_LIST, _run_command
 from oem_scripts.LaunchpadLogin import LaunchpadLogin
 from oem_scripts.logging import setup_logging
-from pydantic import BaseModel
-from string import Template
-from tempfile import TemporaryDirectory
+
+logger = logging.getLogger(__name__)
 
 SUBSCRIBER = "canonical-mainstream"
 
@@ -310,26 +313,22 @@ if args.apt_dir:
         d = difflib.Differ()
         diff = d.compare(old.split("\n"), new.split("\n"))
         for line in diff:
-            debug(line.strip())
+            logger.debug(line.strip())
     apt_pkg.init_system()
 
 
 def get_animal(series: str) -> str:
-    return list(
-        filter(
-            lambda x: series in x,
-            map(
-                lambda x: x.lower(),
-                map(lambda x: x.codename, udi.get_all(result="object")),
-            ),
-        )
-    )[0].split(" ")[1]
+    return next(
+        x.codename.lower()
+        for x in udi.get_all(result="object")
+        if series in x.codename.lower()
+    ).split(" ")[1]
 
 
 udi = UbuntuDistroInfo()
 if args.series:
     if not udi.valid(args.series):
-        raise Exception(f"'{args.series}' is not a valid codename.")
+        raise ValueError(f"'{args.series}' is not a valid codename.")
     series = args.series
 animal = get_animal(series)
 
@@ -342,10 +341,7 @@ def yes_or_ask(yes: bool, message: str) -> bool:
         res = input(f"> \033[1;34m{message}\033[1;0m (y/n) ").lower()
         if res not in {"y", "n"}:
             continue
-        if res == "y":
-            return True
-        else:
-            return False
+        return res == "y"
 
 
 def _debug_obj(pkg) -> None:
@@ -353,12 +349,13 @@ def _debug_obj(pkg) -> None:
     if not args.debug:
         return
 
-    debug(dir(pkg))
+    logger.debug(dir(pkg))
 
     for attr in dir(pkg):
-        if not attr.startswith("__"):
-            if not isinstance(pkg.__getattribute__(attr), types.BuiltinFunctionType):
-                debug(f"{attr}: {pkg.__getattribute__(attr)}")
+        if not attr.startswith("__") and not isinstance(
+            pkg.__getattribute__(attr), types.BuiltinFunctionType
+        ):
+            logger.debug(f"{attr}: {pkg.__getattribute__(attr)}")
 
 
 def get_oem_meta_packages(cache) -> list:
@@ -411,7 +408,7 @@ def deal_with_description(git_dir, old, new, product_names, project) -> bool:
         customer = "Lenovo"
     else:
         print(f"{project} is not supported.")
-        exit(1)
+        sys.exit(1)
     if not old or not new:
         return False
     os.chdir(git_dir)
@@ -421,19 +418,17 @@ def deal_with_description(git_dir, old, new, product_names, project) -> bool:
     for i, line in enumerate(lines):
         if old in line:
             lines[i] = line.replace(old, new)
-    info(f'"{old}" will be replaced by "{new}".')
+    logger.info(f'"{old}" will be replaced by "{new}".')
     if len(product_names) > 0:
         newlines = []
         old_desc = False
         for line in lines:
-            if line.startswith(" This is a metapackage for") and line.endswith(
-                "It installs\n"
-            ):
-                old_desc = True
-            elif (
-                line.startswith(" This is a metapackage for")
-                and not line.endswith("{customer} PCs:")
-                and not line.endswith("{customer} PC:")
+            if line.startswith(" This is a metapackage for") and (
+                line.endswith("It installs\n")
+                or (
+                    not line.endswith("{customer} PCs:")
+                    and not line.endswith("{customer} PC:")
+                )
             ):
                 old_desc = True
             elif line.endswith("packages needed to support this hardware fully.\n"):
@@ -533,12 +528,12 @@ def deal_with_kernel_flavour(pkg_name, branch, git_dir) -> bool:
             break
 
     if not kernel_flavour:
-        critical(
+        logger.critical(
             f"There is no XB-Ubuntu-OEM-Kernel-Flavour in debian/control of {branch} for {pkg_name}."
         )
-        exit(1)
+        sys.exit(1)
 
-    debug(f"XB-Ubuntu-OEM-Kernel-Flavour: {kernel_flavour}")
+    logger.debug(f"XB-Ubuntu-OEM-Kernel-Flavour: {kernel_flavour}")
 
     if (
         args.kernel.startswith("linux-generic")
@@ -555,7 +550,7 @@ def deal_with_kernel_flavour(pkg_name, branch, git_dir) -> bool:
         kernel_flavour = "oem"
     else:
         print(f"{args.kernel} is not supported.")
-        exit(1)
+        sys.exit(1)
 
     lines[idx] = f"XB-Ubuntu-OEM-Kernel-Flavour: {kernel_flavour}\n"
     with open(file_path, "w") as control:
@@ -577,10 +572,10 @@ def deal_with_kernel_depends(pkg_name, branch, git_dir) -> bool:
             break
 
     if idx == -1:
-        critical("It can not find 'Depends' in debian/control.")
-        exit(1)
+        logger.critical("It can not find 'Depends' in debian/control.")
+        sys.exit(1)
 
-    debug(lines[idx].strip())
+    logger.debug(lines[idx].strip())
 
     # this only works for updating auto-generated code
     if (
@@ -613,8 +608,8 @@ def deal_with_kernel_depends(pkg_name, branch, git_dir) -> bool:
                 break
 
         if factory_idx == -1:
-            critical("It can not find factory 'Depends' in debian/control.")
-            exit(1)
+            logger.critical("It can not find factory 'Depends' in debian/control.")
+            sys.exit(1)
 
         for kernel in ALLOWED_KERNEL_META_LIST:
             if depends_line.endswith(kernel) or f"{kernel}," in depends_line:
@@ -749,14 +744,14 @@ def deal_with_debian_control(git_dir, branch) -> bool:
         debian_policy = "4.5.0"
         debhelper_version = "12"
     else:
-        raise Exception("Unsupported series")
+        raise ValueError("Unsupported series")
 
     os.chdir(git_dir)
     file_path = os.path.join(git_dir, "debian", "control")
     control = []
     changed = False
     with open(file_path, "r") as f:
-        for line in f.readlines():
+        for line in f:
             if line.startswith("Build-Depends:"):
                 pattern = r"debhelper-compat \(= .*\)"
                 replacement = f"debhelper-compat (= {debhelper_version})"
@@ -764,10 +759,12 @@ def deal_with_debian_control(git_dir, branch) -> bool:
                 if line != new_line:
                     line = new_line
                     changed = True
-            elif line.startswith("Standards-Version:"):
-                if line != f"Standards-Version: {debian_policy}\n":
-                    line = f"Standards-Version: {debian_policy}\n"
-                    changed = True
+            elif (
+                line.startswith("Standards-Version:")
+                and line != f"Standards-Version: {debian_policy}\n"
+            ):
+                line = f"Standards-Version: {debian_policy}\n"
+                changed = True
             control.append(line)
     if changed:
         with open(file_path, "w") as f:
@@ -875,7 +872,7 @@ def deal_with_grub_flavour(pkg_name, branch, git_dir) -> bool:
         grub_flavour = "oem"
     else:
         print(f"{args.kernel} is not supported.")
-        exit(1)
+        sys.exit(1)
 
     if not os.path.exists(file_path):
         with open(os.path.join(git_dir, "debian", "install"), "a") as f:
@@ -896,23 +893,23 @@ GRUB_FLAVOUR_ORDER={grub_flavour}
 def download_file(url: str, filename: str) -> None:
     # Use requests instead of wget because git.launchpad.net replies
     # '421 Misdirected Request' to TLS clients without ALPN, e.g. GNU Wget.
-    debug(f"Downloading {url} to {filename}")
+    logger.debug(f"Downloading {url} to {filename}")
     req = requests.get(url, timeout=60)
     if req.status_code != 200:
-        critical(f"Fetching {url} failed with HTTP {req.status_code}.")
-        exit(1)
+        logger.critical(f"Fetching {url} failed with HTTP {req.status_code}.")
+        sys.exit(1)
     with open(filename, "w") as f:
         f.write(req.text)
 
 
 # Python 3.9 supports this.
 def remove_prefix(s, prefix):
-    return s[len(prefix) :] if s.startswith(prefix) else s
+    return s.removeprefix(prefix)
 
 
 # Python 3.9 supports this.
 def remove_suffix(s, suffix):
-    return s[: -len(suffix)] if s.endswith(suffix) else s
+    return s.removesuffix(suffix)
 
 
 def remove_prefix_suffix(s, prefix, suffix):
@@ -934,7 +931,7 @@ class OemMetaPkgInfo(metaclass=ABCMeta):
         self.market_name = ""
         self.parse_meta_name()
         self.get_info()
-        info(
+        logger.info(
             f"{self.__class__.__name__} ({self.version}, {self.kernel_flavour}, {self.kernel_meta}, {self.archive}, {self.market_name})"
         )
 
@@ -953,7 +950,7 @@ class OemMetaPkgInfo(metaclass=ABCMeta):
     def parse_meta_name(self):
         result = meta_pattern.match(self.meta)
         if not result:
-            raise Exception(f"oem-([^-]*)-(.*)-meta is not matched to {self.meta}")
+            raise ValueError(f"oem-([^-]*)-(.*)-meta is not matched to {self.meta}")
         if "." in result.group(1):
             self.project, self.group = result.group(1).split(".")
         else:
@@ -973,12 +970,13 @@ class OemMetaPkgInfo(metaclass=ABCMeta):
         if type(control) is str:
             control = control.split("\n")
         for line in control:
-            if line.startswith("Description:") or line.startswith("Description-en:"):
-                if (
-                    "Dell" in line or "HP" in line or "Lenovo" in line
-                ) and "(factory)" not in line:
-                    result = market_name_pattern.match(line.strip())
-                    return result.group(2)
+            if (
+                line.startswith(("Description:", "Description-en:"))
+                and ("Dell" in line or "HP" in line or "Lenovo" in line)
+                and "(factory)" not in line
+            ):
+                result = market_name_pattern.match(line.strip())
+                return result.group(2)
         return ""
 
     @abstractmethod
@@ -1019,12 +1017,11 @@ class BootstrapFromGit(OemMetaPkgInfo):
                     silent=True,
                 )
                 if returncode == 0:
-                    error(
+                    logger.error(
                         f"{self.project} {self.ubuntu_branch} debian/control should not contain {kernel_flavour}."
                     )
-                    exit(1)
-            else:
-                self.kernel_meta = ""
+                    sys.exit(1)
+            self.kernel_meta = ""
 
             with open("control") as control:
                 self.market_name = self.get_market_name(control)
@@ -1034,7 +1031,7 @@ class BootstrapFromGit(OemMetaPkgInfo):
         elif bootstrap_kernel_flavour == "XB-Ubuntu-OEM-Kernel-Flavour: default":
             self.kernel_flavour = "default"
         else:
-            raise Exception(
+            raise ValueError(
                 f"XB-Ubuntu-OEM-Kernel-Flavour in invalid for {self.ubuntu_branch} of {self.project}"
             )
 
@@ -1102,10 +1099,10 @@ class BootstrapFromPPA(OemMetaPkgInfo):
             if line.startswith("Depends:"):
                 for kernel_meta in ALLOWED_KERNEL_META_LIST:
                     if kernel_meta in line:
-                        error(
+                        logger.error(
                             f"{self.meta}'s debian/control in Ubuntu archive should not depend on {kernel_meta}."
                         )
-                        exit(1)
+                        sys.exit(1)
 
 
 class BootstrapFromProposedArchive(OemMetaPkgInfo):
@@ -1169,10 +1166,10 @@ class BootstrapFromProposedArchive(OemMetaPkgInfo):
             if line.startswith("Depends:"):
                 for kernel_meta in ALLOWED_KERNEL_META_LIST:
                     if kernel_meta in line:
-                        error(
+                        logger.error(
                             f"{self.meta}'s debian/control in Ubuntu archive should not depend on {kernel_meta}."
                         )
-                        exit(1)
+                        sys.exit(1)
 
 
 class BootstrapFromUbuntuArchive(OemMetaPkgInfo):
@@ -1233,10 +1230,10 @@ class BootstrapFromUbuntuArchive(OemMetaPkgInfo):
             if line.startswith("Depends:"):
                 for kernel_meta in ALLOWED_KERNEL_META_LIST:
                     if kernel_meta in line:
-                        error(
+                        logger.error(
                             f"{self.meta}'s debian/control in Ubuntu archive should not depend on {kernel_meta}."
                         )
-                        exit(1)
+                        sys.exit(1)
 
 
 class OemFromGit(OemMetaPkgInfo):
@@ -1272,7 +1269,7 @@ class OemFromGit(OemMetaPkgInfo):
                     self.kernel_meta = kernel_meta
                     break
             else:
-                error(
+                logger.error(
                     f"{self.project} {self.oem_branch} The kernel meta doesn't exist or it is not in the allowed list."
                 )
 
@@ -1284,7 +1281,7 @@ class OemFromGit(OemMetaPkgInfo):
         elif oem_kernel_flavour == "XB-Ubuntu-OEM-Kernel-Flavour: default":
             self.kernel_flavour = "default"
         else:
-            raise Exception(
+            raise ValueError(
                 f"XB-Ubuntu-OEM-Kernel-Flavour is invalid for {self.oem_branch} of {self.project}"
             )
 
@@ -1328,13 +1325,13 @@ class OemFromPPA(OemMetaPkgInfo):
                 archive = oem_archive.getPPAByName(name=f"{self.project}-{self.group}")
         source_lists = "\n".join(lp.me.getArchiveSubscriptionURLs())
         while f"oem-archive/{archive.name}/ubuntu" not in source_lists:
-            info(f"Subscribing ppa:oem-archive/{archive.name}")
+            logger.info(f"Subscribing ppa:oem-archive/{archive.name}")
             try:
                 archive.newSubscription(subscriber=lp.me)
                 archive.lp_save()
             except lazr.restfulclient.errors.BadRequest as e:
                 if "already has a current subscription for" not in str(e):
-                    raise e
+                    raise
             _run_command(["get-private-ppa", f"ppa:oem-archive/{archive.name}"])
             source_lists = "\n".join(lp.me.getArchiveSubscriptionURLs())
 
@@ -1345,7 +1342,7 @@ class OemFromPPA(OemMetaPkgInfo):
         fingerprint = archive.signing_key_fingerprint
         version = ""  # apt_pkg.version_compare doesn't accept NoneType
         for source in sources:
-            debug(
+            logger.debug(
                 f"Checking ppa:oem-archive/{archive.name} {source.source_package_name} {source.source_package_version}"
             )
             if (
@@ -1363,8 +1360,8 @@ class OemFromPPA(OemMetaPkgInfo):
         if archive_name is None:
             self.get_version_archive(self.project)
         else:
-            error(f"It can not find the PPA for {self.meta}.")
-            exit(1)
+            logger.error(f"It can not find the PPA for {self.meta}.")
+            sys.exit(1)
 
     def get_kernel_flavour_meta(self):
         with TemporaryDirectory() as tmpdir:
@@ -1413,10 +1410,10 @@ class OemFromPPA(OemMetaPkgInfo):
                             self.kernel_meta = kernel_meta
                             break
                     else:
-                        error(
+                        logger.error(
                             f"It can not find the kernel meta matched to ALLOWED_KERNEL_META_LIST in {self.meta}'s debian/control in {self.archive}."
                         )
-                        exit(1)
+                        sys.exit(1)
 
 
 class OemFromPrivateArchive(OemMetaPkgInfo):
@@ -1560,10 +1557,10 @@ class OemFromPrivateArchive(OemMetaPkgInfo):
                         self.kernel_meta = kernel_meta
                         break
                 else:
-                    error(
+                    logger.error(
                         f"It can not find the kernel meta matched to ALLOWED_KERNEL_META_LIST in {self.meta}'s debian/control in {self.archive}."
                     )
-                    exit(1)
+                    sys.exit(1)
 
 
 class OemFromDevelArchive(OemFromPrivateArchive):
@@ -1659,17 +1656,17 @@ class OemFromPublicArchive(OemMetaPkgInfo):
                         self.kernel_meta = kernel_meta
                         break
                 else:
-                    error(
+                    logger.error(
                         f"It can not find the kernel meta matched to ALLOWED_KERNEL_META_LIST in {self.meta}'s debian/control in {self.archive}."
                     )
-                    exit(1)
+                    sys.exit(1)
 
 
-class OemMetaPkg(object):
+class OemMetaPkg:
     """This object contains all related information for OEM metapackages"""
 
     def __init__(self, meta, index, config):
-        info(f"Checking {meta}...")
+        logger.info(f"Checking {meta}...")
         self.oem = OemGroup(
             git=OemFromGit(meta).get_data(),
             ppa=OemFromPPA(meta).get_data(),
@@ -1693,7 +1690,7 @@ def collect_pkg_info(
 
         if not result:
             print(f"{data} is not supported.")
-            exit(1)
+            sys.exit(1)
 
         meta_name = data
 
@@ -1704,7 +1701,7 @@ def collect_pkg_info(
             group = None
 
         codename = result.group(2)
-        debug(f"Project {project}, Group {group}, Codename {codename}.")
+        logger.debug(f"Project {project}, Group {group}, Codename {codename}.")
 
         if project == "somerville":
             customer = "Dell"
@@ -1718,7 +1715,7 @@ def collect_pkg_info(
             tag = ""
         else:
             print(f"{data} is not supported.")
-            exit(1)
+            sys.exit(1)
 
         json_data = json.loads(f"""{{
 "Customer": "{customer}",
@@ -1748,7 +1745,7 @@ def collect_pkg_info(
             tag = ""
         else:
             print(f"{data} is not supported.")
-            exit(1)
+            sys.exit(1)
 
         json_data = json.loads(f"""{{
 "Customer": "{customer}",
@@ -1766,10 +1763,10 @@ def collect_pkg_info(
         json_url = f"https://people.canonical.com/~oem-enablement/oem-meta-packages/{meta_name}-{series}.json"
         req = requests.get(json_url)
         if req.status_code != 200:
-            error("Fetching {json_url} failed.")
-            exit(1)
+            logger.error("Fetching {json_url} failed.")
+            sys.exit(1)
         payload = json.loads(req.text)
-        pkgInfo = dict()
+        pkgInfo = {}
         pkgInfo[meta_name] = PkgInfo(
             bootstrap=payload[meta_name]["bootstrap"],
             oem=payload[meta_name]["oem"],
@@ -1794,8 +1791,8 @@ def collect_pkg_info(
         elif project == "sutton":
             branding = "Lenovo"
         else:
-            error("f{project} is not supported yet.")
-            exit(1)
+            logger.error("f{project} is not supported yet.")
+            sys.exit(1)
 
         if not pkgInfo[meta_name].new_desc and market_name:
             if branding in market_name:
@@ -1812,11 +1809,11 @@ def collect_pkg_info(
                 )
         return pkgInfo
 
-    debug(json.dumps(json_data, indent=4, sort_keys=True))
+    logger.debug(json.dumps(json_data, indent=4, sort_keys=True))
 
-    somerville = dict()
-    stella = dict()
-    sutton = dict()
+    somerville = {}
+    stella = {}
+    sutton = {}
 
     customer = json_data["Customer"].lower()
     platform = json_data["Platform"].lower()
@@ -1848,13 +1845,13 @@ def collect_pkg_info(
             lst.append(market_name)
             sutton[codename] = lst
 
-    debug(f"Somerville market names {somerville}")
-    debug(f"Stella market names {stella}")
-    debug(f"Sutton market names {sutton}")
+    logger.debug(f"Somerville market names {somerville}")
+    logger.debug(f"Stella market names {stella}")
+    logger.debug(f"Sutton market names {sutton}")
 
     pkgNamesInArchive = get_oem_meta_packages(cache)
 
-    pkgInfo = dict()
+    pkgInfo = {}
 
     # Somerville
     for codename, v in somerville.items():
@@ -1992,13 +1989,13 @@ def collect_pkg_info(
             else:
                 pkgInfo[pkg_name].old_desc = f"Sutton {codename.title()} platform"
 
-    debug(json.dumps(pkgInfo, indent=4, sort_keys=True, cls=CustomEncoder))
+    logger.debug(json.dumps(pkgInfo, indent=4, sort_keys=True, cls=CustomEncoder))
 
     return pkgInfo
 
 
 def process_update_task(pkgInfo) -> None:
-    debug(pkgInfo.keys())
+    logger.debug(pkgInfo.keys())
     for pkg_name in sorted(pkgInfo.keys()):
         check_meta_git(pkg_name, pkgInfo[pkg_name], skip_bootstrap=True)
 
@@ -2044,7 +2041,7 @@ def deal_with_meta_git(pkg_name: str, pkg_info: PkgInfo, bootstrap: bool) -> boo
 
     with TemporaryDirectory() as tmpdir:
         os.chdir(tmpdir)
-        messages = list()
+        messages = []
         _run_command(git_command)
         git_version, _, _ = _run_command(
             [
@@ -2056,10 +2053,10 @@ def deal_with_meta_git(pkg_name: str, pkg_info: PkgInfo, bootstrap: bool) -> boo
             ]
         )
         if git_version != pkg_info.oem.ppa.version:
-            critical(
+            logger.critical(
                 f"{pkg_name}'s version is {pkg_info.oem.ppa.version} in {pkg_info.oem.ppa.archive} but the version in Git repository is {git_version}."
             )
-            exit(1)
+            sys.exit(1)
         git_dir = os.path.join(tmpdir, pkg_name)
 
         # Deal with different changes
@@ -2093,7 +2090,9 @@ def deal_with_meta_git(pkg_name: str, pkg_info: PkgInfo, bootstrap: bool) -> boo
         else:
             meta_type = "real"
         if not messages:
-            info(f"The {meta_type} meta of {pkg_name}'s {branch} branch looks good.")
+            logger.info(
+                f"The {meta_type} meta of {pkg_name}'s {branch} branch looks good."
+            )
             return False
 
         # Prepare the changelog and commit the changes.
@@ -2116,8 +2115,8 @@ def deal_with_meta_git(pkg_name: str, pkg_info: PkgInfo, bootstrap: bool) -> boo
 
         out, _, _ = _run_command(["git", "show", "--color=always"])
         if out != b"":
-            debug(f"({pkg_name}:{branch}) $ git show")
-            debug(out)
+            logger.debug(f"({pkg_name}:{branch}) $ git show")
+            logger.debug(out)
 
         # Don't use UNRELEASED in the real meta.
         if not bootstrap:
@@ -2127,11 +2126,11 @@ def deal_with_meta_git(pkg_name: str, pkg_info: PkgInfo, bootstrap: bool) -> boo
         # Tag and find it out.
         out, _, _ = _run_command(["gbp", "tag"])
         if out != b"":
-            info(out)
+            logger.info(out)
         out, _, _ = _run_command(["git", "describe"])
         if out != b"":
             tag = out.strip()
-        info(tag)
+        logger.info(tag)
 
         # Build Debian binary packages
         _run_command(["gbp", "buildpackage", "-us", "-uc"])
@@ -2146,7 +2145,7 @@ def deal_with_meta_git(pkg_name: str, pkg_info: PkgInfo, bootstrap: bool) -> boo
         # Show the commit
         out, _, _ = _run_command(["git", "show", "--color=always"])
         if out != b"":
-            warning(f"({pkg_name}:{branch}) $ git show")
+            logger.warning(f"({pkg_name}:{branch}) $ git show")
             print(out)
             version, _, _ = _run_command(
                 [
@@ -2177,9 +2176,9 @@ def deal_with_meta_git(pkg_name: str, pkg_info: PkgInfo, bootstrap: bool) -> boo
 
 def check_meta_git(pkg_name: str, pkg_info: PkgInfo, skip_bootstrap: False) -> None:
     if args.dry_run:
-        info(f"Checking {pkg_name} {pkg_info}...")
+        logger.info(f"Checking {pkg_name} {pkg_info}...")
     else:
-        info(f"Updating {pkg_name} {pkg_info}...")
+        logger.info(f"Updating {pkg_name} {pkg_info}...")
 
     if not skip_bootstrap:
         deal_with_meta_git(pkg_name, pkg_info, bootstrap=True)
@@ -2208,18 +2207,20 @@ elif args.subcommand == "subscribe":
                 valid_member = True
                 break
         else:
-            warning(
+            logger.warning(
                 f"{lp.me.name} does not have the permission to subscribe '{SUBSCRIBER}'."
             )
     # Note: lp.credentials.access_token will be an instance of launchpadlib.credentials.AnonymousAccessToken.
     except lazr.restfulclient.errors.Unauthorized:
-        warning(f"Anonymous does not have the permission to subscribe '{SUBSCRIBER}'.")
+        logger.warning(
+            f"Anonymous does not have the permission to subscribe '{SUBSCRIBER}'."
+        )
     ret = 0
     for name in sources_in_set:
-        info(f"Checking the subscriptions for {name}...")
+        logger.info(f"Checking the subscriptions for {name}...")
         source = lp.distributions["ubuntu"].getSourcePackage(name=name)
-        if SUBSCRIBER in map(lambda x: x.subscriber.name, source.getSubscriptions()):
-            info(f"ubuntu/{name} has subscribed '{SUBSCRIBER}'.")
+        if SUBSCRIBER in (x.subscriber.name for x in source.getSubscriptions()):
+            logger.info(f"ubuntu/{name} has subscribed '{SUBSCRIBER}'.")
             continue
         if (
             valid_member
@@ -2232,15 +2233,15 @@ elif args.subcommand == "subscribe":
             # When a person is subscribed to a source package, one actually subscribe all bugs for it.
             source.addBugSubscription(subscriber=lp.people[SUBSCRIBER])
         else:
-            error(f"ubuntu/{name} didn't subscribe '{SUBSCRIBER}' yet.")
+            logger.error(f"ubuntu/{name} didn't subscribe '{SUBSCRIBER}' yet.")
             ret = 1
-    exit(ret)
+    sys.exit(ret)
 elif args.subcommand == "unsubscribe":
     source = lp.distributions["ubuntu"].getSourcePackage(name=args.pkgName)
     subscriptions = source.getSubscriptions()
     for subscription in subscriptions:
         if subscription.subscriber.name == SUBSCRIBER:
-            info(f"ubuntu/{args.pkgName} has subscribed '{SUBSCRIBER}'.")
+            logger.info(f"ubuntu/{args.pkgName} has subscribed '{SUBSCRIBER}'.")
             if yes_or_ask(
                 args.yes,
                 f"Would you like to unsubscribe '{SUBSCRIBER}' for ubuntu/{args.pkgName}?",
@@ -2248,19 +2249,19 @@ elif args.subcommand == "unsubscribe":
                 try:
                     source.removeBugSubscription(subscriber=lp.people[SUBSCRIBER])
                 except lazr.restfulclient.errors.Unauthorized as e:
-                    error(
+                    logger.error(
                         f"{lp.me.name} does not have permission to unsubscribe '{SUBSCRIBER}'."
                     )
                     if args.verbose:
                         print(e)
-                    exit(1)
-            exit(0)
+                    sys.exit(1)
+            sys.exit(0)
 elif args.subcommand == "create":
     platform_json = json.load(args.platform)
     series = platform_json["series"]
     if series not in ["focal", "jammy", "noble", "resolute"]:
-        error(f"{series} is not supported yet.")
-        exit(1)
+        logger.error(f"{series} is not supported yet.")
+        sys.exit(1)
     project = platform_json["project"]
     platform = platform_json["platform"]
     group = platform_json.get("group", "")
@@ -2280,13 +2281,13 @@ elif args.subcommand == "create":
         else:
             commands = ["pkg-sutton-meta", "-p", platform]
     else:
-        error(f"{project} is not supported yet.")
-        exit(1)
+        logger.error(f"{project} is not supported yet.")
+        sys.exit(1)
     commands.extend(["--series", series])
     kernel_meta = platform_json["kernel_meta"]
     if kernel_meta not in ALLOWED_KERNEL_META_LIST:
-        error(f"{kernel_meta} is not supported yet.")
-        exit(1)
+        logger.error(f"{kernel_meta} is not supported yet.")
+        sys.exit(1)
     commands.extend(["--kernel", kernel_meta])
     bug_id = platform_json["metabug"]
     if isinstance(bug_id, int):
@@ -2317,8 +2318,8 @@ elif args.subcommand == "create":
                 for bios_ver in platform_json["biosids"]:
                     commands.append(f"bvn{bvn}:bvr{bios_ver}:pvr{pvr}")
             else:
-                error("f{unknown} type is not supported in 'biosids'.")
-                exit(1)
+                logger.error("f{unknown} type is not supported in 'biosids'.")
+                sys.exit(1)
         else:
             for bios_ver in platform_json["biosids"]:
                 commands.append(bios_ver)
@@ -2343,7 +2344,7 @@ elif args.subcommand == "update":
             meta_json = json.load(data)
         if "series" in meta_json and meta_json["series"] != series:
             if args.series:
-                warning(
+                logger.warning(
                     f'`--series {series}` is overidden as `--series {meta_json["series"]}` by the meta json file.'
                 )
             series = meta_json["series"]
@@ -2371,7 +2372,7 @@ elif args.subcommand == "collect":
             meta_json = json.load(data)
         if "series" in meta_json and meta_json["series"] != series:
             if args.series:
-                warning(
+                logger.warning(
                     f'`--series {series}` is overidden as `--series {meta_json["series"]}` by the meta json file.'
                 )
             series = meta_json["series"]
@@ -2408,20 +2409,20 @@ elif args.subcommand == "staging-copy":
         args.meta, check_private=True, index=r.text, config=config
     )
 
-    jobs = dict()
+    jobs = {}
     dest = set()
     staging_locked = set()
     for pkg_name in sorted(pkgInfo.keys()):
         pkg_info = pkgInfo[pkg_name]
-        debug(
+        logger.debug(
             f"{pkg_name} ppa: {pkg_info.oem.ppa.version}, devel: {pkg_info.oem.devel.version}, staging: {pkg_info.oem.staging.version}."
         )
         if pkg_info.oem.ppa.version != pkg_info.oem.devel.version:
-            warning(
+            logger.warning(
                 f"{pkg_name} versions are not synced between {pkg_info.oem.ppa.archive} and {pkg_info.oem.devel.archive}."
             )
         elif pkg_info.oem.staging.version == pkg_info.oem.devel.version:
-            info(
+            logger.info(
                 f"{pkg_name} {pkg_info.oem.devel.version} (devel) == {pkg_info.oem.staging.version} (staging) so it doesn't need to copy."
             )
         elif (
@@ -2430,15 +2431,15 @@ elif args.subcommand == "staging-copy":
             )
             > 0
         ):
-            critical("This should never happen.")
-            exit(1)
+            logger.critical("This should never happen.")
+            sys.exit(1)
         else:
             dest.add(pkg_info.oem.staging.archive)
             identity = f"{pkg_info.oem.devel.archive}:{pkg_info.oem.staging.archive}"
             if identity not in jobs:
-                jobs[identity] = list()
+                jobs[identity] = []
             jobs[identity].append(pkg_name)
-    debug(json.dumps(jobs, indent=4, sort_keys=True))
+    logger.debug(json.dumps(jobs, indent=4, sort_keys=True))
     cloudberry = lp.projects["cloudberry"]
     assignee = lp.people["oem-archive"]
     tasks = cloudberry.searchTasks(
@@ -2453,21 +2454,21 @@ elif args.subcommand == "staging-copy":
                 and "staging-lock" in bug.tags
                 and "cqa-verified-staging" not in bug.tags
             ):
-                debug(bug.description)
+                logger.debug(bug.description)
                 tags = ",".join(bug.tags)
                 for line in bug.description.split("\n"):
                     if line.startswith("Package: "):
                         package = line
-                warning(
+                logger.warning(
                     f"https://bugs.launchpad.net/bugs/{bug.id}\n\t({staging})\n\t[{tags}]\n\t{bug.title}\n\t{package}"
                 )
                 staging_locked.add(staging)
-    for job in jobs:
+    for job, job_pkgs in jobs.items():
         _, source, _, dest = job.split(":")
         if dest and dest in staging_locked and not args.ignore_staging_lock:
-            warning(
+            logger.warning(
                 f"The following OEM metapackages will be skipped due to the staging-lock of {dest}.\n"
-                + "\n".join(jobs[job])
+                + "\n".join(job_pkgs)
             )
         else:
             title = f"request of copy_package [{source}]"
@@ -2480,13 +2481,13 @@ elif args.subcommand == "staging-copy":
             if args.tag:
                 tags.append(args.tag)
             if args.dry_run:
-                info(f"TITLE: {title}")
-                info("TAGS: " + ",".join(tags))
+                logger.info(f"TITLE: {title}")
+                logger.info("TAGS: " + ",".join(tags))
             else:
-                debug(f"TITLE: {title}")
-                debug("TAGS: " + ",".join(tags))
-            packages = list()
-            for pkg_name in jobs[job]:
+                logger.debug(f"TITLE: {title}")
+                logger.debug("TAGS: " + ",".join(tags))
+            packages = []
+            for pkg_name in job_pkgs:
                 pkg_info = pkgInfo[pkg_name]
                 packages.append(f"{pkg_name} (=={pkg_info.oem.devel.version})")
             packages = ", ".join(packages)
@@ -2496,7 +2497,7 @@ elif args.subcommand == "staging-copy":
                     f"-{animal}", ""
                 )
             else:
-                debug(dest)
+                logger.debug(dest)
                 project, group, _ = dest.split("-", 2)
                 component = f"{project}.{group}"
             production = distribution + "-" + component

@@ -1,11 +1,14 @@
-#!/usr/bin/python
-
-from configparser import ConfigParser
-from launchpadlib.launchpad import Launchpad
-from launchpadlib.uris import lookup_service_root
-from launchpadlib import credentials
+# ruff: noqa: N999
 import logging
 import os
+import sys
+from configparser import ConfigParser
+
+from launchpadlib import credentials
+from launchpadlib.launchpad import Launchpad
+from launchpadlib.uris import lookup_service_root
+
+logger = logging.getLogger(__name__)
 
 
 class ShutUpAndTakeMyTokenAuthorizationEngine(
@@ -22,7 +25,7 @@ class ShutUpAndTakeMyTokenAuthorizationEngine(
         credential_save_failed=None,
         allow_access_levels=None,
     ):
-        super(ShutUpAndTakeMyTokenAuthorizationEngine, self).__init__(
+        super().__init__(
             service_root, application_name, consumer_name, credential_save_failed
         )
 
@@ -76,12 +79,12 @@ class LaunchpadLogin:
         launchpad_token = os.environ.get("LAUNCHPAD_TOKEN")
 
         if bot:
-            logging.info("Using oem-taipei-bot credentials")
+            logger.info("Using oem-taipei-bot credentials")
             self.lp = launchpad_login("/", service_root)
 
         elif launchpad_token:
             if launchpad_token == "::":
-                logging.info("Using anonymously login")
+                logger.info("Using anonymously login")
                 self.lp = Launchpad.login_anonymously(application_name, service_root)
             elif ":" in launchpad_token:
                 (
@@ -98,11 +101,11 @@ class LaunchpadLogin:
                     version=version,
                 )
             else:
-                logging.error(f"invalid LAUNCHPAD_TOKEN '{launchpad_token}'")
-                exit(1)
+                logger.error(f"invalid LAUNCHPAD_TOKEN '{launchpad_token}'")
+                sys.exit(1)
 
         elif os.environ.get("LAUNCHPAD_API") and os.path.exists(oem_scripts_config_ini):
-            logging.info("Using oem-scripts oauth token")
+            logger.info("Using oem-scripts oauth token")
             oem_scripts_config = ConfigParser()
             oem_scripts_config.read(oem_scripts_config_ini)
             config = oem_scripts_config["oem-scripts"]
@@ -115,7 +118,7 @@ class LaunchpadLogin:
                 version=version,
             )
         else:
-            logging.info("Using oem-scripts login")
+            logger.info("Using oem-scripts login")
             self.lp = Launchpad.login_with(
                 application_name=application_name,
                 service_root=service_root,

@@ -1,5 +1,3 @@
-#! /usr/bin/env python3
-# -*- coding: utf-8 -*-
 # Copyright (C) 2021  Canonical Ltd.
 # Author: Shih-Yuan Lee (FourDollars) <sylee@canonical.com>
 #
@@ -17,13 +15,14 @@
 # along with this program; if not, write to the Free Software
 # Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
+import logging
 import os
 import re
-import sys
 import subprocess
-
-from logging import debug, info, error, critical
+import sys
 from tempfile import TemporaryDirectory
+
+logger = logging.getLogger(__name__)
 
 __version__ = "2.76"
 
@@ -59,7 +58,7 @@ TAG_LIST = ["oem-meta-packages", "oem-priority", f"oem-scripts-{__version__}"]
 
 # Python 3.9 supports this.
 def remove_prefix(s, prefix):
-    return s[len(prefix) :] if s.startswith(prefix) else s
+    return s.removeprefix(prefix)
 
 
 def yes_or_ask(yes: bool, message: str) -> bool:
@@ -76,17 +75,14 @@ def yes_or_ask(yes: bool, message: str) -> bool:
             res = input(f"> {message} (y/n) ").lower()
         if res not in {"y", "n"}:
             continue
-        if res == "y":
-            return True
-        else:
-            return False
+        return res == "y"
 
 
 def _run_command(
     command: list or tuple, returncode=(0,), env=None, silent=False
 ) -> (str, str, int):
     if not silent:
-        debug("$ " + " ".join(command))
+        logger.debug("$ " + " ".join(command))
     proc = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
     )
@@ -103,18 +99,18 @@ def _run_command(
         err = ""
 
     if proc.returncode not in returncode:
-        critical(f"return {proc.returncode}")
+        logger.critical(f"return {proc.returncode}")
         if out:
-            info(out)
+            logger.info(out)
         if err:
-            critical(err)
-        exit(1)
+            logger.critical(err)
+        sys.exit(1)
 
     if not silent:
         if out:
-            debug(out)
+            logger.debug(out)
         if err:
-            debug(err)
+            logger.debug(err)
 
     return (out, err, proc.returncode)
 
@@ -148,8 +144,8 @@ def _get_items_from_git(project: str, branch: str, pkg_name: str) -> tuple:
                 r"alias dmi:\*bvn([0-9a-zA-Z]+):bvr([0-9a-zA-Z]{3})\*(:pvr(.*)\*)? meta (.*)"
             )
         else:
-            critical("This should not happen.")
-            exit(1)
+            logger.critical("This should not happen.")
+            sys.exit(1)
 
         ids = []
         with open(os.path.join(git_dir, "debian", "modaliases"), "r") as modaliases:
@@ -158,7 +154,7 @@ def _get_items_from_git(project: str, branch: str, pkg_name: str) -> tuple:
                 if result is None or result.lastindex is None:
                     continue
                 if result.group(result.lastindex) != pkg_name:
-                    error(
+                    logger.error(
                         "Something wrong in debian/modaliases. Please fix it manually first."
                     )
                     return False
@@ -182,15 +178,16 @@ def _get_items_from_git(project: str, branch: str, pkg_name: str) -> tuple:
                         if meta in line:
                             kernel_meta = meta
                             break
-                elif line.startswith("Description:"):
-                    if (
-                        "Dell" in line or "HP" in line or "Lenovo" in line
-                    ) and "(factory)" not in line:
-                        prog = re.compile(
-                            r"Description: hardware support for (Dell|HP|Lenovo) (.*)"
-                        )
-                        result = prog.match(line.strip())
-                        market_name = result.group(2)
+                elif (
+                    line.startswith("Description:")
+                    and ("Dell" in line or "HP" in line or "Lenovo" in line)
+                    and "(factory)" not in line
+                ):
+                    prog = re.compile(
+                        r"Description: hardware support for (Dell|HP|Lenovo) (.*)"
+                    )
+                    result = prog.match(line.strip())
+                    market_name = result.group(2)
         return kernel_flavour, kernel_meta, market_name, ids
 
 
