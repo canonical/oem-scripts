@@ -17,6 +17,8 @@
 # Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 import argparse
+import sys
+
 import yaml
 from apt import apt_pkg
 
@@ -74,21 +76,15 @@ def get_sbom(filename) -> dict:
                         "version": ver,
                     }
                 else:
-                    if rev > snap["revision"]:
-                        snap["revision"] = rev
-                        snap["version"] = ver
-                        snap["tracking"] = trk
-                    elif ver > snap["version"]:
+                    if rev > snap["revision"] or ver > snap["version"]:
                         snap["revision"] = rev
                         snap["version"] = ver
                         snap["tracking"] = trk
                 continue
             if "'" in pkg:
                 pkg.replace("'", "")
-            if pkg.startswith("-"):
-                pkg = pkg[1:]
-            if pkg.endswith(":amd64"):
-                pkg = pkg[:-6]
+            pkg = pkg.removeprefix("-")
+            pkg = pkg.removesuffix(":amd64")
             if "source" not in fields:
                 continue
             src = fields["source"]
@@ -174,7 +170,7 @@ if __name__ == "__main__":
             first = get_sbom(first)
         else:
             parser.print_help()
-            exit(1)
+            sys.exit(1)
         if second.endswith(".sbom"):
             with open(second, "r") as f:
                 second = yaml.safe_load(f)
@@ -182,9 +178,9 @@ if __name__ == "__main__":
             second = get_sbom(second)
         else:
             parser.print_help()
-            exit(1)
+            sys.exit(1)
         diff = compare_sbom(first, second)
         print(yaml.dump(diff))
     else:
         parser.print_help()
-        exit(1)
+        sys.exit(1)

@@ -1,13 +1,16 @@
 #! /usr/bin/env python3
 
-import sys
 import argparse
-import os
+import json
 import logging
+import os
+import sys
 from configparser import ConfigParser
+
 import requests
 from requests.auth import HTTPBasicAuth
-import json
+
+logger = logging.getLogger(__name__)
 
 # Disable netrc to avoid requests using the credentials in netrc implicitly
 os.environ["NETRC"] = "/dev/null"
@@ -132,18 +135,15 @@ def main():
     access_token = os.environ.get("C3_V2_TOKEN")
 
     if os.path.exists(oem_scripts_config_ini):
-        logging.info(
+        logger.info(
             "Obtain access token by cliend_id and client_secret in oem-scripts config"
         )
         oem_scripts_config = ConfigParser()
         oem_scripts_config.read(oem_scripts_config_ini)
         config = oem_scripts_config["oem-scripts"]
 
-        if (
-            "c3_client_id" not in config.keys()
-            or "c3_client_secret" not in config.keys()
-        ):
-            logging.info(
+        if "c3_client_id" not in config or "c3_client_secret" not in config:
+            logger.info(
                 f"No c3_client_id and c3_client_secret configured in {oem_scripts_config_ini}"
             )
         elif not access_token:
@@ -152,7 +152,7 @@ def main():
             )
 
     if not access_token:
-        logging.error("No access token for using C3 v2 API")
+        logger.error("No access token for using C3 v2 API")
         return 1
 
     if args.get:
@@ -160,21 +160,21 @@ def main():
 
     if args.put:
         if not args.payload:
-            logging.error("Need payload for PUT operation")
+            logger.error("Need payload for PUT operation")
             return 1
 
         return put_c3_v2_api(access_token, args.put, args.payload)
 
     if args.post:
         if not args.payload:
-            logging.error("Need payload for POST operation")
+            logger.error("Need payload for POST operation")
             return 1
 
         return post_c3_v2_api(access_token, args.post, args.payload)
 
     if args.patch:
         if not args.payload:
-            logging.error("Need payload for PATCH operation")
+            logger.error("Need payload for PATCH operation")
             return 1
 
         return patch_c3_v2_api(access_token, args.patch, args.payload)

@@ -1,13 +1,15 @@
 #! /usr/bin/env python3
 
 import argparse
+import logging
 import os
 import subprocess
 import sys
+from time import localtime, strftime
 
 from distro_info import UbuntuDistroInfo
-from logging import warning, error
-from time import localtime, strftime
+
+logger = logging.getLogger(__name__)
 
 program_name = os.path.basename(sys.argv[0])
 
@@ -18,8 +20,8 @@ if program_name == "pkg-iot-meta":
         epilog=f"Ex. {program_name} -s focal --project-name=lyoncore",
     )
 else:
-    error("This program can not be executed.")
-    exit(1)
+    logger.error("This program can not be executed.")
+    sys.exit(1)
 
 info = UbuntuDistroInfo()
 with open("/etc/os-release") as f:
@@ -47,8 +49,8 @@ brand = project_name
 meta = "oem-" + project_name + "-meta"
 
 if os.path.exists(meta):
-    error(meta + " already exists. Please remove or rename it.")
-    exit(1)
+    logger.error(meta + " already exists. Please remove or rename it.")
+    sys.exit(1)
 
 os.mkdir(meta)
 os.chdir(meta)
@@ -68,9 +70,9 @@ def generate_debian_package(version):
     git_abbr = f"https://git.launchpad.net/{git_repo} -b {branch}"
     git_browser = f"https://code.launchpad.net/{git_repo}/+ref/{branch}"
 
-    subprocess.run(["git", "checkout", "--orphan", branch])
+    subprocess.run(["git", "checkout", "--orphan", branch], check=False)
 
-    source_file = "oem-%s-meta.list" % (project_name)
+    source_file = f"oem-{project_name}-meta.list"
     archive = "archive.canonical.com"
     source_list = f"""\
 deb http://{project_name}.{archive}/ {series} {project_name}
@@ -98,11 +100,11 @@ debian-tag = {branch}_%(version)s
     fullname = os.getenv("DEBFULLNAME", "Commercial Engineering")
     email = os.getenv("DEBEMAIL", "commercial-engineering@canonical.com")
     if fullname == "Commercial Engineering":
-        warning(
+        logger.warning(
             "DEBFULLNAME shall not be 'Commercial Engineering'. Please use your own fullname."
         )
     if email == "commercial-engineering@canonical.com":
-        warning(
+        logger.warning(
             "DEBEMAIL shall not be 'commercial-engineering@canonical.com'. Please use your own email."
         )
     timestamp = strftime("%a, %d %b %Y %H:%M:%S %z", localtime())
@@ -212,17 +214,18 @@ apt-get full-upgrade --yes
     os.chdir("..")
 
     os.chdir("..")
-    subprocess.run(["git", "add", "."])
-    subprocess.run(["git", "config", "user.name", fullname])
-    subprocess.run(["git", "config", "user.email", email])
-    subprocess.run(["debcommit", "-a", "-R"])
+    subprocess.run(["git", "add", "."], check=False)
+    subprocess.run(["git", "config", "user.name", fullname], check=False)
+    subprocess.run(["git", "config", "user.email", email], check=False)
+    subprocess.run(["debcommit", "-a", "-R"], check=False)
 
 
-subprocess.run(["git", "init"])
+subprocess.run(["git", "init"], check=False)
 generate_debian_package(version)
 
 subprocess.run(
-    ["git", "remote", "add", "origin", f"git+ssh://git.launchpad.net/{git_repo}"]
+    ["git", "remote", "add", "origin", f"git+ssh://git.launchpad.net/{git_repo}"],
+    check=False,
 )
 
 print(f"'{meta}' is ready.")

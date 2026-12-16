@@ -1,16 +1,19 @@
 #! /usr/bin/env python3
 
 import argparse
+import logging
 import os
 import re
 import subprocess
 import sys
+from time import localtime, strftime
 
 from distro_info import UbuntuDistroInfo
-from logging import warning, error
+
 from oem_scripts import ALLOWED_KERNEL_META_LIST, remove_prefix
 from oem_scripts.logging import setup_logging
-from time import localtime, strftime
+
+logger = logging.getLogger(__name__)
 
 program_name = os.path.basename(sys.argv[0])
 
@@ -47,8 +50,8 @@ elif program_name == "pkg-sutton-meta":
         " -g bachman -p banaing S08",
     )
 else:
-    error("This program can not be executed.")
-    exit(1)
+    logger.error("This program can not be executed.")
+    sys.exit(1)
 
 info = UbuntuDistroInfo()
 # Retire lsb_release, there is os-release file in bionic, focal, jammy and noble
@@ -136,20 +139,20 @@ version = versions[series].split(" ")[0]
 if codename == "somerville":
     group = ""
     if args.platform.startswith("fossa-"):
-        error("Please remove fossa- prefix from the platform name.")
-        exit(1)
+        logger.error("Please remove fossa- prefix from the platform name.")
+        sys.exit(1)
     for bios_id in args.bios_id:
         if not re.match("[0-9a-fA-F]{4}$", bios_id):
-            error("Invalid BIOS ID: {%s}" % bios_id)
-            exit(1)
+            logger.error(f"Invalid BIOS ID: {{{bios_id}}}")
+            sys.exit(1)
     meta = "oem-" + codename + "-" + platform + "-meta"
 elif codename == "stella":
     group = args.group.lower()
     wallpaper = args.wallpaper.lower()
     for sd_id in args.sd_id:
         if not re.match("[0-9a-fA-F]{4}$", sd_id):
-            error("Invalid subsystem device ID: {%s}" % sd_id)
-            exit(1)
+            logger.error(f"Invalid subsystem device ID: {{{sd_id}}}")
+            sys.exit(1)
     if series == "focal":
         meta = "oem-" + codename + "." + group + "-" + platform + "-meta"
         Codename = Codename + " " + group.title()
@@ -163,8 +166,8 @@ elif codename == "sutton":
         ):
             pass
         else:
-            error("Invalid BIOS version: {%s}" % bios_ver)
-            exit(1)
+            logger.error(f"Invalid BIOS version: {{{bios_ver}}}")
+            sys.exit(1)
     if series == "focal":
         meta = "oem-" + codename + "." + group + "-" + platform + "-meta"
         doc = "oem-" + codename + "." + group + "-" + platform + "-doc"
@@ -189,8 +192,8 @@ if args.market_name:
         product_names = sorted(product_names)
 
 if os.path.exists(meta):
-    error(meta + " already exists. Please remove or rename it.")
-    exit(1)
+    logger.error(meta + " already exists. Please remove or rename it.")
+    sys.exit(1)
 
 os.mkdir(meta)
 os.chdir(meta)
@@ -226,22 +229,14 @@ def generate_debian_package(version, bootstrap=False, real=False):
             extra = ", linux-oem-20.04b | linux-oem-20.04"
         flavour = "oem"
         grub_flavour = "oem"
-    elif args.kernel.startswith("linux-oem-20.04"):
-        if real:
-            extra = f", {args.kernel}"
-        flavour = "oem"
-        grub_flavour = "oem"
-    elif args.kernel.startswith("linux-oem-22.04"):
-        if real:
-            extra = f", {args.kernel}"
-        flavour = "oem"
-        grub_flavour = "oem"
-    elif args.kernel.startswith("linux-oem-24.04"):
-        if real:
-            extra = f", {args.kernel}"
-        flavour = "oem"
-        grub_flavour = "oem"
-    elif args.kernel.startswith("linux-oem-26.04"):
+    elif args.kernel.startswith(
+        (
+            "linux-oem-20.04",
+            "linux-oem-22.04",
+            "linux-oem-24.04",
+            "linux-oem-26.04",
+        )
+    ):
         if real:
             extra = f", {args.kernel}"
         flavour = "oem"
@@ -306,12 +301,12 @@ def generate_debian_package(version, bootstrap=False, real=False):
     git_abbr = f"https://git.launchpad.net/{git_repo} -b {branch}"
     git_browser = f"https://code.launchpad.net/{git_repo}/+ref/{branch}"
 
-    subprocess.run(["git", "checkout", "--orphan", branch])
+    subprocess.run(["git", "checkout", "--orphan", branch], check=False)
 
-    source_file = "oem-%s-%s-meta.list" % (codename + infix, platform)
+    source_file = f"oem-{codename + infix}-{platform}-meta.list"
     archive = "archive.canonical.com"
     if series == "resolute":
-        source_file = "oem-%s-%s-meta.sources" % (codename + infix, platform)
+        source_file = f"oem-{codename + infix}-{platform}-meta.sources"
         source_list = f"""\
 Types: deb
 URIs: http://{brand}.{archive}
@@ -401,11 +396,11 @@ debian-tag = {branch}_%(version)s
     fullname = os.getenv("DEBFULLNAME", "Commercial Engineering")
     email = os.getenv("DEBEMAIL", "commercial-engineering@canonical.com")
     if fullname == "Commercial Engineering":
-        warning(
+        logger.warning(
             "DEBFULLNAME shall not be 'Commercial Engineering'. Please use your own fullname."
         )
     if email == "commercial-engineering@canonical.com":
-        warning(
+        logger.warning(
             "DEBEMAIL shall not be 'commercial-engineering@canonical.com'. Please use your own email."
         )
     timestamp = strftime("%a, %d %b %Y %H:%M:%S %z", localtime())
@@ -446,7 +441,7 @@ debian-tag = {branch}_%(version)s
         debian_policy = "4.5.0"
         debhelper_version = "12"
     else:
-        raise Exception("Unsupported series")
+        raise ValueError("Unsupported series")
 
     with open("control", "w") as f:
         f.write(f"""Source: {meta}
@@ -517,21 +512,15 @@ License: GPL-3
         f.write(f"{source_file} /etc/apt/sources.list.d/\n")
 
     with open("modaliases", "w") as f:
-        if "bios_id" in vars(args).keys():
+        if "bios_id" in vars(args):
             for bios_id in args.bios_id:
                 f.write(
-                    "alias dmi:bvnDellInc.:*:svnDellInc.:*:sku{0}:* meta {1}\n".format(
-                        bios_id.upper(), meta
-                    )
+                    f"alias dmi:bvnDellInc.:*:svnDellInc.:*:sku{bios_id.upper()}:* meta {meta}\n"
                 )
-        elif "sd_id" in vars(args).keys():
+        elif "sd_id" in vars(args):
             for sd_id in args.sd_id:
-                f.write(
-                    "alias dmi:*:svnHP:*:rvnHP:rn{0}:* meta {1}\n".format(
-                        sd_id.upper(), meta
-                    )
-                )
-        elif "bios_ver" in vars(args).keys():
+                f.write(f"alias dmi:*:svnHP:*:rvnHP:rn{sd_id.upper()}:* meta {meta}\n")
+        elif "bios_ver" in vars(args):
             for bios_ver in args.bios_ver:
                 result = re.match("([0-9a-zA-Z]{3})$", bios_ver)
                 if result is None:
@@ -609,19 +598,19 @@ dpkg-query -W -f='${{Status}}' {args.kernel} | grep "install ok installed"
     os.chdir("..")
 
     os.chdir("..")
-    subprocess.run(["git", "add", "."])
-    subprocess.run(["git", "config", "user.name", fullname])
-    subprocess.run(["git", "config", "user.email", email])
+    subprocess.run(["git", "add", "."], check=False)
+    subprocess.run(["git", "config", "user.name", fullname], check=False)
+    subprocess.run(["git", "config", "user.email", email], check=False)
     if bootstrap:
-        subprocess.run(["debcommit", "-a", "-R"])
+        subprocess.run(["debcommit", "-a", "-R"], check=False)
     else:
-        subprocess.run(["debcommit", "-a", "-R", "-r"])
+        subprocess.run(["debcommit", "-a", "-R", "-r"], check=False)
 
 
-subprocess.run(["git", "init"])
+subprocess.run(["git", "init"], check=False)
 generate_debian_package(version, bootstrap=True)
 generate_debian_package(version, real=True)
 
-subprocess.run(["git", "remote", "add", "origin", f"lp:{git_repo}"])
+subprocess.run(["git", "remote", "add", "origin", f"lp:{git_repo}"], check=False)
 
 print(f"'{meta}' is ready.")

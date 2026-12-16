@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 # Copyright (C) 2020  Canonical Ltd.
 # Author: Shih-Yuan Lee (FourDollars) <sylee@canonical.com>
 #
@@ -23,10 +22,11 @@ import logging
 import os
 import sys
 import types
+from urllib.parse import urljoin
 
 from apt import apt_pkg
-from logging import debug, error, critical, info, warning
-from urllib.parse import urljoin
+
+logger = logging.getLogger(__name__)
 
 parser = argparse.ArgumentParser(
     formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -94,19 +94,19 @@ parser.add_argument(
 args = parser.parse_args()
 
 logging.addLevelName(
-    logging.DEBUG, "\033[1;96m%s\033[1;0m" % logging.getLevelName(logging.DEBUG)
+    logging.DEBUG, f"\033[1;96m{logging.getLevelName(logging.DEBUG)}\033[1;0m"
 )
 logging.addLevelName(
-    logging.INFO, "\033[1;32m%s\033[1;0m" % logging.getLevelName(logging.INFO)
+    logging.INFO, f"\033[1;32m{logging.getLevelName(logging.INFO)}\033[1;0m"
 )
 logging.addLevelName(
-    logging.WARNING, "\033[1;33m%s\033[1;0m" % logging.getLevelName(logging.WARNING)
+    logging.WARNING, f"\033[1;33m{logging.getLevelName(logging.WARNING)}\033[1;0m"
 )
 logging.addLevelName(
-    logging.ERROR, "\033[1;31m%s\033[1;0m" % logging.getLevelName(logging.ERROR)
+    logging.ERROR, f"\033[1;31m{logging.getLevelName(logging.ERROR)}\033[1;0m"
 )
 logging.addLevelName(
-    logging.CRITICAL, "\033[1;41m%s\033[1;0m" % logging.getLevelName(logging.CRITICAL)
+    logging.CRITICAL, f"\033[1;41m{logging.getLevelName(logging.CRITICAL)}\033[1;0m"
 )
 
 if args.debug:
@@ -133,12 +133,13 @@ def _debug_pkg(pkg: str) -> None:
     if not args.debug:
         return
 
-    debug(dir(pkg))
+    logger.debug(dir(pkg))
 
     for attr in dir(pkg):
-        if not attr.startswith("__"):
-            if not isinstance(pkg.__getattribute__(attr), types.BuiltinFunctionType):
-                debug(f"{attr}: {pkg.__getattribute__(attr)}")
+        if not attr.startswith("__") and not isinstance(
+            pkg.__getattribute__(attr), types.BuiltinFunctionType
+        ):
+            logger.debug(f"{attr}: {pkg.__getattribute__(attr)}")
 
 
 def get_depends(
@@ -161,40 +162,44 @@ def get_depends(
     """
 
     if depends_list is None:
-        critical("depends_list can not be None.")
-        exit(1)
+        logger.critical("depends_list can not be None.")
+        sys.exit(1)
 
     if not pkg_name:
-        critical("pkg_name can not be empty.")
-        exit(1)
+        logger.critical("pkg_name can not be empty.")
+        sys.exit(1)
 
     if source:
         source_record = apt_pkg.SourceRecords()
         if not source_record.lookup(pkg_name):
-            error(f"It can not find any Debian source package named '{pkg_name}'.")
-            exit(1)
+            logger.error(
+                f"It can not find any Debian source package named '{pkg_name}'."
+            )
+            sys.exit(1)
         pkg = cache[source_record.binaries[0]]
     else:
         if pkg_name not in cache:
-            error(f"It can not find any Debian binary package named '{pkg_name}'.")
-            exit(1)
+            logger.error(
+                f"It can not find any Debian binary package named '{pkg_name}'."
+            )
+            sys.exit(1)
 
         pkg = cache[pkg_name]
 
-    info(f"Check {pkg_name} {pkg.architecture}")
+    logger.info(f"Check {pkg_name} {pkg.architecture}")
     arch = pkg.architecture
     _debug_pkg(pkg)
 
     if (recursed or args.fail_unavailable) and not pkg.has_versions:
         # if the function is recursive call, just fail it and
         # args.fail_unavailable is handled in the caller
-        warning(f"{pkg_name} is unavailable.")
+        logger.warning(f"{pkg_name} is unavailable.")
         return False
 
     for version in pkg.version_list:
-        if pkg_name in map(lambda x: x[0], depends_list):
+        if pkg_name in (x[0] for x in depends_list):
             continue
-        info(f"Check {pkg_name} {pkg.architecture} version {version.ver_str}")
+        logger.info(f"Check {pkg_name} {pkg.architecture} version {version.ver_str}")
 
         _debug_pkg(version)
 
@@ -207,8 +212,8 @@ def get_depends(
                     version = ver
                     break
             else:
-                error(f"{pkg_name} {version.ver_str} is not downloadable.")
-                exit(1)
+                logger.error(f"{pkg_name} {version.ver_str} is not downloadable.")
+                sys.exit(1)
 
         if any(
             pkg_name == name and version.ver_str == ver for name, ver in exclude_list
@@ -223,7 +228,7 @@ def get_depends(
                 url = urljoin("http://" + pfile[0].site, "ubuntu/" + record.filename)
                 break
 
-        debug(f"{pkg_name} {version.ver_str} {pkg.architecture} {url}")
+        logger.debug(f"{pkg_name} {version.ver_str} {pkg.architecture} {url}")
         item = (
             pkg_name,
             version.ver_str,
@@ -246,7 +251,7 @@ def get_depends(
                 for depend in depends:
                     name, ver, _ = depend
                     pkg = cache[name]
-                    if name in map(lambda x: x[0], depends_list):
+                    if name in (x[0] for x in depends_list):
                         found = True
                         break
                     if arch == "i386" and pkg.architecture == "amd64":
@@ -263,8 +268,8 @@ def get_depends(
                     if found:
                         break
                 if not found and args.fail_unavailable:
-                    error(f"{pkg_name} {target} failed. {depends}")
-                    exit(1)
+                    logger.error(f"{pkg_name} {target} failed. {depends}")
+                    sys.exit(1)
     return True
 
 
@@ -289,7 +294,7 @@ if args.debug:
     d = difflib.Differ()
     diff = d.compare(old.split("\n"), new.split("\n"))
     for line in diff:
-        debug(line.strip())
+        logger.debug(line.strip())
 
 apt_pkg.init_system()
 

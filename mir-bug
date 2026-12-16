@@ -1,5 +1,4 @@
 #! /usr/bin/env python3
-# -*- coding: utf-8 -*-
 # Copyright (C) 2020  Canonical Ltd.
 # Author: Bin Li <bin.li@canonical.com>
 #         Shih-Yuan Lee (FourDollars) <sylee@canonical.com>
@@ -21,20 +20,22 @@
 import argparse
 import collections
 import difflib
-import jinja2
 import json
-import lazr
-import oem_scripts
+import logging
 import os
 import re
-import requests
 import shutil
 import sys
-
 from copy import copy
-from distro_info import UbuntuDistroInfo
 from glob import glob
-from logging import debug, info, warning, error, critical
+from tempfile import TemporaryDirectory
+
+import jinja2
+import lazr
+import requests
+from distro_info import UbuntuDistroInfo
+
+import oem_scripts
 from oem_scripts import (
     TAG_LIST,
     _get_items_from_git,
@@ -47,7 +48,8 @@ from oem_scripts import (
 from oem_scripts.JiraLogin import get_jira_status
 from oem_scripts.LaunchpadLogin import LaunchpadLogin
 from oem_scripts.logging import setup_logging
-from tempfile import TemporaryDirectory
+
+logger = logging.getLogger(__name__)
 
 parser = argparse.ArgumentParser(
     formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -213,7 +215,7 @@ def _grouping_market_names(market_names: list, maxsplit=1) -> str:
 
 
 def create_bug(lp, oemCodename, platformCodename, deviceName, series):
-    info("Creating bug...")
+    logger.info("Creating bug...")
     tempList = oemCodename.split(".")
     oemCodenameNogroup = tempList[0]
     if len(tempList) == 2:
@@ -252,7 +254,7 @@ def create_bug(lp, oemCodename, platformCodename, deviceName, series):
         tags=TAG_LIST,
     )
 
-    info("meta package public bug: " + bug.web_link)
+    logger.info("meta package public bug: " + bug.web_link)
 
     if args.output:
         args.output.write(f"{bug.id}\n")
@@ -270,7 +272,7 @@ def create_bug(lp, oemCodename, platformCodename, deviceName, series):
 
 
 def collect_bugs(lp, output):
-    info("Collecting bugs...")
+    logger.info("Collecting bugs...")
     project = lp.projects["oem-priority"]
     tasks = project.searchTasks(
         status=[
@@ -300,13 +302,13 @@ def collect_bugs(lp, output):
             or "oem" not in bug.title
             or "meta" not in bug.title
         ):
-            info(
+            logger.info(
                 f"{counter}/{total} LP: #{bug.id} {bug.title} ({task.status}) **NOT MATCHED**"
             )
             continue
 
         if args.ubuntu_certified and "ubuntu-certified" not in bug.tags:
-            info(
+            logger.info(
                 f"{counter}/{total} LP: #{bug.id} {bug.title} ({task.status}) **NOT CERTIFIED**"
             )
             continue
@@ -317,7 +319,7 @@ def collect_bugs(lp, output):
                 if tag.startswith("verification-needed"):
                     verification_needed = True
             if not verification_needed:
-                info(
+                logger.info(
                     f"{counter}/{total} LP: #{bug.id} {bug.title} ({task.status}) **NOT VERIFICATION NEEDED**"
                 )
                 continue
@@ -362,7 +364,7 @@ def collect_bugs(lp, output):
                 }
             )
         clip = {
-            "bug": "https://bugs.launchpad.net/bugs/%s" % bug.id,
+            "bug": f"https://bugs.launchpad.net/bugs/{bug.id}",
             "link": bug.self_link,
             "title": bug.title,
             "importance": task.importance,
@@ -377,9 +379,9 @@ def collect_bugs(lp, output):
             "git": git,
         }
         bugs.append(clip)
-        info(f"{counter}/{total} LP: #{bug.id} {bug.title} ({task.status})")
+        logger.info(f"{counter}/{total} LP: #{bug.id} {bug.title} ({task.status})")
 
-    info("total: %d matched" % len(bugs))
+    logger.info(f"total: {len(bugs)} matched")
     output.write(json.dumps(bugs, sort_keys=True, separators=(",", ":")))
     output.write("\n")
 
@@ -391,10 +393,12 @@ def update_bug(
     yes: bool,
     assume_certified: bool = False,
     certified: bool = False,
-    certified_hardwares: list = [],
+    certified_hardwares: list | None = None,
 ) -> None:
+    if certified_hardwares is None:
+        certified_hardwares = []
     bug = lp.bugs[bug_number]
-    info(f'Updating LP: #{bug_number} - "{bug.title}" ...')
+    logger.info(f'Updating LP: #{bug_number} - "{bug.title}" ...')
     desc, pkg_name = check_bug_description(bug, certified_hardwares, series=series)
     bug_modified = False
     modified = False
@@ -419,14 +423,17 @@ def update_bug(
 
     if check_bug_importance(bug) is False:
         for task in bug.bug_tasks:
-            if task.importance != "Critical":
-                if task.bug_target_name == "oem-priority" and yes_or_ask(
+            if (
+                task.importance != "Critical"
+                and task.bug_target_name == "oem-priority"
+                and yes_or_ask(
                     yes,
                     f"Do you want to update the importance of {task.bug_target_name} from {task.importance} to Critical?",
-                ):
-                    modified = True
-                    task.importance = "Critical"
-                    task.lp_save()
+                )
+            ):
+                modified = True
+                task.importance = "Critical"
+                task.lp_save()
 
     check_and_update_bug_status(bug, pkg_name, series, yes=yes, update=True)
 
@@ -451,9 +458,9 @@ def update_bug(
     check_and_update_bug_attachments(bug, pkg_name, series=series, update=True, yes=yes)
 
     if modified:
-        info(f"LP: #{bug_number} is updated.")
+        logger.info(f"LP: #{bug_number} is updated.")
     elif yes:
-        info("Everything looks OK.")
+        logger.info("Everything looks OK.")
 
 
 def check_bug(
@@ -462,10 +469,12 @@ def check_bug(
     series: str,
     assume_certified: bool = False,
     certified: bool = False,
-    certified_hardwares: list = [],
+    certified_hardwares: list | None = None,
 ) -> None:
+    if certified_hardwares is None:
+        certified_hardwares = []
     bug = lp.bugs[bug_number]
-    info(f'Checking LP: #{bug_number} - "{bug.title}" ...')
+    logger.info(f'Checking LP: #{bug_number} - "{bug.title}" ...')
     need_fixing = False
     desc, pkg_name = check_bug_description(bug, certified_hardwares, series=series)
     if desc:
@@ -497,18 +506,18 @@ def check_bug(
         need_fixing = True
 
     if need_fixing is False:
-        info("Everything looks OK.")
+        logger.info("Everything looks OK.")
     else:
-        exit(1)
+        sys.exit(1)
 
 
 def check_bug_description(bug, certified_hardwares: list, series: str) -> (str, str):
-    info("Checking bug description...")
+    logger.info("Checking bug description...")
     if series == "focal":
         result = pattern.match(bug.title)
         if not result:
-            critical(f"LP: #{bug.id} '{bug.title}' is NOT MATCHED")
-            exit(1)
+            logger.critical(f"LP: #{bug.id} '{bug.title}' is NOT MATCHED")
+            sys.exit(1)
         if "." in result.group(1):
             project, group = result.group(1).split(".")
             platform = result.group(2)
@@ -541,8 +550,8 @@ def check_bug_description(bug, certified_hardwares: list, series: str) -> (str, 
             deviceName = deviceName[:-9]
         break
     else:
-        critical(f"LP: #{bug.id} '{bug.title}' can not find the device name.")
-        exit(1)
+        logger.critical(f"LP: #{bug.id} '{bug.title}' can not find the device name.")
+        sys.exit(1)
 
     desc = read_from_template(
         metaPkgName=metaPkgName,
@@ -564,11 +573,11 @@ def check_bug_description(bug, certified_hardwares: list, series: str) -> (str, 
     if bug.description != desc:
         d = difflib.Differ()
         diff = d.compare(bug.description.split("\n"), desc.split("\n"))
-        error("The description needs to update.")
+        logger.error("The description needs to update.")
         if not args.quiet:
             for i, line in enumerate(diff):
                 if i == 0:
-                    info(line)
+                    logger.info(line)
                 else:
                     print(line)
         return (desc, metaPkgName)
@@ -576,26 +585,28 @@ def check_bug_description(bug, certified_hardwares: list, series: str) -> (str, 
 
 
 def check_bug_title(bug, pkg_name: str, series: str) -> bool:
-    info("Checking bug title...")
-    if series == "focal" and bug.title == f"[MIR] {pkg_name}":
-        return True
-    elif bug.title == f"[MIR][{series}] {pkg_name}":
+    logger.info("Checking bug title...")
+    if (series == "focal" and bug.title == f"[MIR] {pkg_name}") or (
+        bug.title == f"[MIR][{series}] {pkg_name}"
+    ):
         return True
     if series == "focal":
-        error(f"The bug title shall be '[MIR] {pkg_name}' but it is '{bug.title}'.")
+        logger.error(
+            f"The bug title shall be '[MIR] {pkg_name}' but it is '{bug.title}'."
+        )
     else:
-        error(
+        logger.error(
             f"The bug title shall be '[MIR][{series}] {pkg_name}' but it is '{bug.title}'."
         )
     return False
 
 
 def check_bug_importance(bug) -> bool:
-    info("Checking bug importance...")
+    logger.info("Checking bug importance...")
     result = True
     for task in bug.bug_tasks:
         if task.bug_target_name == "oem-priority" and task.importance != "Critical":
-            error(
+            logger.error(
                 f"The '{task.bug_target_name}' importance is expected to be 'Critical' instead of '{task.importance}'."
             )
             result = False
@@ -604,7 +615,7 @@ def check_bug_importance(bug) -> bool:
 
 def _expected_task_status(bug_task, expected_status: str) -> bool:
     if bug_task.status != expected_status:
-        error(
+        logger.error(
             f"The '{bug_task.bug_target_name}' status is expected to be '{expected_status}' instead of '{bug_task.status}'."
         )
         return False
@@ -614,12 +625,10 @@ def _expected_task_status(bug_task, expected_status: str) -> bool:
 def _ok_to_change_task_status(bug_task, new_status: str, yes: bool) -> bool:
     if bug_task.status == new_status:
         return False
-    if yes_or_ask(
+    return yes_or_ask(
         yes,
         f"Would you like to change the '{bug_task.bug_target_name}' status from '{bug_task.status}' to '{new_status}'?",
-    ):
-        return True
-    return False
+    )
 
 
 def _check_and_change_task_status(
@@ -640,9 +649,9 @@ def check_and_update_bug_status(
     bug, pkg_name: str, series: str, yes=False, update=False
 ) -> None:
     if update:
-        info("Updating bug status...")
+        logger.info("Updating bug status...")
     else:
-        info("Checking bug status...")
+        logger.info("Checking bug status...")
     result = True
     saw_ubuntu_task = False
     for bug_task in bug.bug_tasks:
@@ -680,18 +689,18 @@ def check_and_update_bug_status(
                 try:
                     bug_task.lp_delete()
                 except lazr.restfulclient.errors.BadRequest as e:
-                    warning(
+                    logger.warning(
                         f"{bug_task.bug_target_name} can not be deleted, so changing the status to Incomplete instead."
                     )
-                    debug(e)
+                    logger.debug(e)
                     _check_and_change_task_status(
                         bug_task, "Incomplete", yes=yes, update=update
                     )
                 except lazr.restfulclient.errors.Unauthorized as e:
-                    warning(
+                    logger.warning(
                         f"{bug_task.bug_target_name} can not be deleted, so changing the status to Incomplete instead."
                     )
-                    debug(e)
+                    logger.debug(e)
                     _check_and_change_task_status(
                         bug_task, "Incomplete", yes=yes, update=update
                     )
@@ -701,7 +710,7 @@ def check_and_update_bug_status(
                 ):
                     result = False
         else:
-            warning(
+            logger.warning(
                 f"It is unexpected to see the '{bug_task.bug_target_name}' task and the '{bug_task.status}' status."
             )
     if update and args.release and args.ready and saw_ubuntu_task is False:
@@ -718,9 +727,9 @@ def check_and_update_bug_status(
 
 def check_and_update_bug_subscriptions(lp, bug, update=False, yes=False) -> bool:
     if update:
-        info("Checking and updating subscriptions...")
+        logger.info("Checking and updating subscriptions...")
     else:
-        info("Checking subscriptions...")
+        logger.info("Checking subscriptions...")
     result = True
     subscriptions = []
     for subscription in bug.subscriptions:
@@ -729,7 +738,9 @@ def check_and_update_bug_subscriptions(lp, bug, update=False, yes=False) -> bool
             for subscriber in ("ubuntu-archive", "ubuntu-sponsors", "ubuntu-desktop"):
                 if subscriber == subscription.person.name:
                     if subscription.canBeUnsubscribedByUser():
-                        error(f"'{subscriber}' should not be in the subscriptions.")
+                        logger.error(
+                            f"'{subscriber}' should not be in the subscriptions."
+                        )
                         if update and yes_or_ask(
                             yes, f"Do you want to unsubscribe '{subscriber}'?"
                         ):
@@ -737,7 +748,7 @@ def check_and_update_bug_subscriptions(lp, bug, update=False, yes=False) -> bool
                         else:
                             result = False
                     else:
-                        warning(
+                        logger.warning(
                             f"'{subscriber}' should not be in the subscriptions, and {lp.me.name} doesn't have the permission to unsubscribe it."
                         )
     if args.ready and args.release:
@@ -745,7 +756,7 @@ def check_and_update_bug_subscriptions(lp, bug, update=False, yes=False) -> bool
             if subscriber not in subscriptions:
                 if not update and subscriber == "ubuntu-archive":
                     continue
-                error(f"'{subscriber}' is not in the subscriptions.")
+                logger.error(f"'{subscriber}' is not in the subscriptions.")
                 if update and yes_or_ask(
                     yes, f"Do you want to subscribe '{subscriber}'?"
                 ):
@@ -754,7 +765,7 @@ def check_and_update_bug_subscriptions(lp, bug, update=False, yes=False) -> bool
                     result = False
     else:
         if "oem-solutions-engineers" not in subscriptions:
-            error("'oem-solutions-engineers' is not in the subscriptions.")
+            logger.error("'oem-solutions-engineers' is not in the subscriptions.")
             if update and yes_or_ask(
                 yes, "Do you want to subscribe 'oem-solutions-engineers'?"
             ):
@@ -772,9 +783,9 @@ def check_and_update_bug_tags(
     yes=False,
 ) -> bool:
     if update:
-        info("Updating bug tags...")
+        logger.info("Updating bug tags...")
     else:
-        info("Checking bug tags...")
+        logger.info("Checking bug tags...")
 
     expected_tags = TAG_LIST
     unexpected_tags = []
@@ -805,11 +816,11 @@ def check_and_update_bug_tags(
         result = True
         for tag in expected_tags:
             if tag not in bug.tags:
-                error(f"'{tag}' shall be in the tags.")
+                logger.error(f"'{tag}' shall be in the tags.")
                 result = False
         for tag in unexpected_tags:
             if tag in bug.tags:
-                error(f"'{tag}' shall not be in the tags.")
+                logger.error(f"'{tag}' shall not be in the tags.")
                 result = False
         return result
 
@@ -822,13 +833,11 @@ def check_and_update_bug_tags(
 
     for tag in bug.tags:
         if (
-            tag.startswith("oem-scripts-")
-            and tag not in expected_tags
+            (tag.startswith("oem-scripts-") and tag not in expected_tags)
             or tag in unexpected_tags
-        ):
-            if yes_or_ask(yes, f"Do you want to remove '{tag}' tag?"):
-                bug_modified = True
-                tags.remove(tag)
+        ) and yes_or_ask(yes, f"Do you want to remove '{tag}' tag?"):
+            bug_modified = True
+            tags.remove(tag)
 
     if tags != bug.tags:
         bug.tags = tags
@@ -844,15 +853,15 @@ def check_and_update_bug_attachments(
     yes=False,
 ) -> bool:
     if update:
-        info("Checking and updating attachments...")
+        logger.info("Checking and updating attachments...")
     else:
-        info("Checking attachments...")
+        logger.info("Checking attachments...")
 
     if series != "focal":
         result = pattern2.match(f"[MIR][{series}] {pkg_name}")
         if result is None:
-            critical(f"{pkg_name} failed.")
-            exit(1)
+            logger.critical(f"{pkg_name} failed.")
+            sys.exit(1)
         project = result.group(2)
         platform = result.group(3)
         branch = f"{platform}-{series}-ubuntu"
@@ -860,8 +869,8 @@ def check_and_update_bug_attachments(
         result = pattern.match(f"[MIR] {pkg_name}")
 
         if result is None:
-            critical(f"{pkg_name} failed.")
-            exit(1)
+            logger.critical(f"{pkg_name} failed.")
+            sys.exit(1)
 
         if "." in result.group(1):
             project, group = result.group(1).split(".")
@@ -914,7 +923,7 @@ def check_and_update_bug_attachments(
         debian_version = result.group(1)
         debdiff = f"{pkg_name}_{debian_version}.debdiff"
         # It should generate some debdiff so the return code should be 1 unless comparing to oem-qemu-meta itself.
-        debug(f"TZ={args.tz}")
+        logger.debug(f"TZ={args.tz}")
         content, _, _ = _run_command(
             ["oem-metapackage-mir-check", dsc],
             returncode=(1,),
@@ -939,16 +948,16 @@ def check_and_update_bug_attachments(
                     ["interdiff", "data", debdiff], returncode=(0, 1)
                 )
                 if out or err:
-                    warning(
+                    logger.warning(
                         f"{attachment.title} - {attachment.web_link} has unexpected content."
                     )
                     if sys.stdout.isatty():
-                        out, err, returncode = _run_command(
+                        out, err, _ = _run_command(
                             ["colordiff", "-ur", "data", debdiff], returncode=(0, 1)
                         )
-                        info(f"{out}")
+                        logger.info(f"{out}")
                     else:
-                        info(f"{out}")
+                        logger.info(f"{out}")
                     found = True
                     if update and yes_or_ask(
                         yes,
@@ -957,16 +966,18 @@ def check_and_update_bug_attachments(
                         try:
                             attachment.removeFromBug()
                         except lazr.restfulclient.errors.NotFound as e:
-                            debug(e)
+                            logger.debug(e)
                 else:
-                    info(f"{attachment.title} - {attachment.data_link} looks OK.")
+                    logger.info(
+                        f"{attachment.title} - {attachment.data_link} looks OK."
+                    )
                     return True
 
     if found:
-        error(f"{debdiff} needs to update.")
+        logger.error(f"{debdiff} needs to update.")
     else:
-        error(f"There is no {debdiff}.")
-    info(content)
+        logger.error(f"There is no {debdiff}.")
+    logger.info(content)
     if update and yes_or_ask(yes, f"Do you want to attach {debdiff}?"):
         bug.addAttachment(
             filename=debdiff,
@@ -990,14 +1001,14 @@ def check_and_update_git_repo(
 ) -> bool:
     if update:
         if bootstrap:
-            info("Checking and updating git repo for bootstrap branch...")
+            logger.info("Checking and updating git repo for bootstrap branch...")
         else:
-            info("Checking and updating git repo for oem branch...")
+            logger.info("Checking and updating git repo for oem branch...")
     else:
         if bootstrap:
-            info("Checking git repo for bootstrap branch...")
+            logger.info("Checking git repo for bootstrap branch...")
         else:
-            info("Checking git repo for oem branch...")
+            logger.info("Checking git repo for oem branch...")
 
     if series != "focal":
         result = pattern2.match(f"[MIR][{series}] {pkg_name}")
@@ -1013,8 +1024,8 @@ def check_and_update_git_repo(
         result = pattern.match(f"[MIR] {pkg_name}")
 
         if result is None:
-            critical(f"{pkg_name} failed.")
-            exit(1)
+            logger.critical(f"{pkg_name} failed.")
+            sys.exit(1)
 
         if "." in result.group(1):
             project, group = result.group(1).split(".")
@@ -1065,7 +1076,7 @@ def check_and_update_git_repo(
             if len_short_desc < 41:
                 new_market_name = short_desc
             else:
-                warning(
+                logger.warning(
                     f"The market name({short_desc}) in short description is {len_short_desc} bytes, it's more than 40 bytes!!!"
                 )
 
@@ -1073,7 +1084,7 @@ def check_and_update_git_repo(
             market_name = new_market_name
         if market_name != new_market_name:
             if args.skip or not update:
-                warning(
+                logger.warning(
                     f"You may need to use '{new_market_name}' instead of '{market_name}'?"
                 )
             elif yes_or_ask(
@@ -1089,23 +1100,25 @@ def check_and_update_git_repo(
         elif kernel_meta == f"linux-generic-hwe-{version}":
             pass
         else:
-            critical(
+            logger.critical(
                 f"{pkg_name}'s {branch} branch has unexpected kernel_flavour={kernel_flavour}, kernel_meta={kernel_meta}."
             )
-            exit(1)
+            sys.exit(1)
     elif kernel_flavour == "oem":
         if kernel_meta is None:
             kernel_meta = f"linux-oem-{version}"
         elif kernel_meta.startswith(f"linux-oem-{version}"):
             pass
         else:
-            critical(
+            logger.critical(
                 f"{pkg_name}'s {branch} branch has unexpected kernel_flavour={kernel_flavour}, kernel_meta={kernel_meta}."
             )
-            exit(1)
+            sys.exit(1)
 
     if ids == []:
-        error("Something wrong in debian/modaliases. Please fix it manually first.")
+        logger.error(
+            "Something wrong in debian/modaliases. Please fix it manually first."
+        )
         return False
 
     def base_command(project):
@@ -1268,18 +1281,18 @@ def check_and_update_git_repo(
 
         # Check git status
         if args.debug:
-            debug("$ git status")
+            logger.debug("$ git status")
             out, _, _ = _run_command(["git", "status"])
             print(out)
 
         _run_command(["git", "add", "."])
         out, _, _ = _run_command(["git", "diff", "--color=always", "--cached"])
         if out:
-            warning("$ git diff")
+            logger.warning("$ git diff")
             print(out)
             if update is True:
                 if args.skip:
-                    warning(
+                    logger.warning(
                         f"The update of the '{branch}' branch of {pkg_name}'s Git repository is skipped on demand."
                     )
                     return False
@@ -1300,16 +1313,18 @@ def check_and_update_git_repo(
                     return True
             else:
                 if bootstrap:
-                    error(
+                    logger.error(
                         f"The '{branch}' branch of {pkg_name} in Git repository needs to update."
                     )
                 else:
-                    warning(
+                    logger.warning(
                         f"The '{branch}' branch of {pkg_name} in Git repository may need to update."
                     )
                 return False
         else:
-            info(f"The '{branch}' branch of {pkg_name} in Git repository looks fine.")
+            logger.info(
+                f"The '{branch}' branch of {pkg_name} in Git repository looks fine."
+            )
             return True
 
 
@@ -1352,10 +1367,12 @@ def handle_bug(lp, args, handler, overwrite_args=None):
                 continue
             bug = lp.bugs[bug_id]
             for task in bug.bug_tasks:
-                if task.bug_target_name == "certify-planning":
-                    if task.status != "Fix Released":
-                        certified = False
-                        break
+                if (
+                    task.bug_target_name == "certify-planning"
+                    and task.status != "Fix Released"
+                ):
+                    certified = False
+                    break
         series = args.json["series"]
         if series == "focal" and project != "somerville":
             meta_name = (
@@ -1366,18 +1383,18 @@ def handle_bug(lp, args, handler, overwrite_args=None):
         json_url = f"https://people.canonical.com/~oem-enablement/oem-meta-packages/{meta_name}-{series}.json"
         req = requests.get(json_url)
         if req.status_code != 200:
-            error("Fetching {json_url} failed.")
-            exit(1)
+            logger.error("Fetching {json_url} failed.")
+            sys.exit(1)
         payload = json.loads(req.text)
         err = 0
         for k, v in payload[meta_name]["tests"].items():
             if v != "dd443db8729e33c1e20b2d57cc52e152":
-                error(
+                logger.error(
                     f"{k} failed for {meta_name} on https://people.canonical.com/~oem-enablement/oem-meta-packages/{project}-{series}-summary.html"
                 )
                 err = 1
         if err != 0:
-            exit(err)
+            sys.exit(err)
 
     certified_hardwares = args.json["certification-hardware"] if certified else []
     bug_number = args.json["mirbug"]
@@ -1388,7 +1405,7 @@ def handle_bug(lp, args, handler, overwrite_args=None):
         pass
     else:
         unexpected = type(bug_number)
-        raise Exception(f"Unexpected '{unexpected}' type")
+        raise TypeError(f"Unexpected '{unexpected}' type")
 
     kwargs = (overwrite_args or (lambda x: x))(
         {

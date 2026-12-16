@@ -1,5 +1,4 @@
 #! /usr/bin/env python3
-# -*- coding: utf-8 -*-
 # Copyright (C) 2021  Canonical Ltd.
 # Author: Shih-Yuan Lee (FourDollars) <sylee@canonical.com>
 #
@@ -18,6 +17,8 @@
 # Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 import argparse
+import sys
+
 from oem_scripts.LaunchpadLogin import LaunchpadLogin
 
 parser = argparse.ArgumentParser()
@@ -34,7 +35,7 @@ args = parser.parse_args()
 link = args.link.replace("code.launchpad.net", "api.launchpad.net/devel")
 if not link.startswith("https://api.launchpad.net/devel/"):
     print(f"{link} is a wrong link.")
-    exit(1)
+    sys.exit(1)
 
 login = LaunchpadLogin()
 lp = login.lp
@@ -44,11 +45,11 @@ if (
     != "https://api.launchpad.net/devel/#branch_merge_proposal"
 ):
     print(f"{link} is not a https://api.launchpad.net/devel/#branch_merge_proposal.")
-    exit(1)
+    sys.exit(1)
 
 if proposal.queue_status != "Needs review":
     print(f"{link} is not in 'Needs review' status yet.")
-    exit(1)
+    sys.exit(1)
 
 if (
     proposal.source_git_repository.owner
@@ -57,7 +58,7 @@ if (
     print(
         f"The owner of {link} doesn't belong to the target git repo's owner's members."
     )
-    exit(1)
+    sys.exit(1)
 
 all_approved = True
 one_approved = False
@@ -79,13 +80,13 @@ for vote in proposal.votes:
         print(f"'{display_name}' has approved it.")
 
 if not one_approved:
-    exit(1)
+    sys.exit(1)
 
 if args.minimal_approved_number is None:
     if all_approved:
-        exit(0)
+        sys.exit(0)
 else:
     if number >= args.minimal_approved_number:
-        exit(0)
+        sys.exit(0)
 
-exit(1)
+sys.exit(1)

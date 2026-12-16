@@ -1,5 +1,4 @@
 #! /usr/bin/env python3
-# -*- coding: utf-8 -*-
 # Copyright (C) 2020-2023  Canonical Ltd.
 # Author: Shih-Yuan Lee (FourDollars) <sylee@canonical.com>
 #
@@ -18,19 +17,21 @@
 # Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 import argparse
-import lazr
 import logging
-import oem_scripts
+import os
 import re
 import sys
-import os
+from tempfile import TemporaryDirectory
 
+import lazr
 from apt import apt_pkg
 from distro_info import UbuntuDistroInfo
-from logging import debug, warning, info, error
+
+import oem_scripts
 from oem_scripts import _run_command
 from oem_scripts.LaunchpadLogin import LaunchpadLogin
-from tempfile import TemporaryDirectory
+
+logger = logging.getLogger(__name__)
 
 distroinfo = UbuntuDistroInfo()
 
@@ -140,19 +141,19 @@ update.add_argument("bug", help="Specify bug number to update the first task")
 args = parser.parse_args()
 
 logging.addLevelName(
-    logging.DEBUG, "\033[1;96m%s\033[1;0m" % logging.getLevelName(logging.DEBUG)
+    logging.DEBUG, f"\033[1;96m{logging.getLevelName(logging.DEBUG)}\033[1;0m"
 )
 logging.addLevelName(
-    logging.INFO, "\033[1;32m%s\033[1;0m" % logging.getLevelName(logging.INFO)
+    logging.INFO, f"\033[1;32m{logging.getLevelName(logging.INFO)}\033[1;0m"
 )
 logging.addLevelName(
-    logging.WARNING, "\033[1;33m%s\033[1;0m" % logging.getLevelName(logging.WARNING)
+    logging.WARNING, f"\033[1;33m{logging.getLevelName(logging.WARNING)}\033[1;0m"
 )
 logging.addLevelName(
-    logging.ERROR, "\033[1;31m%s\033[1;0m" % logging.getLevelName(logging.ERROR)
+    logging.ERROR, f"\033[1;31m{logging.getLevelName(logging.ERROR)}\033[1;0m"
 )
 logging.addLevelName(
-    logging.CRITICAL, "\033[1;41m%s\033[1;0m" % logging.getLevelName(logging.CRITICAL)
+    logging.CRITICAL, f"\033[1;41m{logging.getLevelName(logging.CRITICAL)}\033[1;0m"
 )
 
 if args.debug:
@@ -182,10 +183,7 @@ def _yes_or_ask(yes: bool, message: str) -> bool:
         res = input(f"> \033[1;34m{message}\033[1;0m (y/n) ").lower()
         if res not in {"y", "n"}:
             continue
-        if res == "y":
-            return True
-        else:
-            return False
+        return res == "y"
 
 
 project_information_type_map = {
@@ -216,7 +214,7 @@ def copy_bug(lp, bug_number: int, target: str, public: bool, output=None) -> Non
         information_type=information_type,
         tags=bug.tags,
     )
-    info(f'LP: #{new_bug.id} - "{new_bug.title}" is created. {new_bug.web_link}')
+    logger.info(f'LP: #{new_bug.id} - "{new_bug.title}" is created. {new_bug.web_link}')
     if output:
         output.write(f"{new_bug.id}\n")
 
@@ -257,24 +255,24 @@ def cleanup_bug(lp, bug_number: int, yes: bool) -> None:
             try:
                 bug_task.lp_delete()
             except lazr.restfulclient.errors.BadRequest as e:
-                warning(f"{bug_task.bug_target_name} can not be deleted.")
-                debug(e)
+                logger.warning(f"{bug_task.bug_target_name} can not be deleted.")
+                logger.debug(e)
 
     for attachment in bug.attachments:
         try:
             attachment.removeFromBug()
         except lazr.restfulclient.errors.NotFound as e:
-            debug(e)
+            logger.debug(e)
 
     for subscription in bug.subscriptions:
         if subscription.canBeUnsubscribedByUser():
             bug.unsubscribe(person=lp.people[subscription.person.name])
         else:
-            warning(
+            logger.warning(
                 f"{lp.me.name} doesn't have the permission to unsubscribe {subscription.person.name}."
             )
 
-    info(f"LP: #{bug.id} has been cleaned. {bug.web_link}")
+    logger.info(f"LP: #{bug.id} has been cleaned. {bug.web_link}")
 
 
 pattern = re.compile(r"(.*) \(==(.*)\)")
@@ -295,8 +293,8 @@ def cloudberry_cqa_verified(lp, yes: bool, bugID: int) -> bool:
         # Only deal with those bugs with this tag.
         if "cqa-verified-staging" not in bug.tags:
             continue
-        info(f'LP: #{bug.id} "{bug.title}"\n{bug.description}')
-        debug(bug.tags)
+        logger.info(f'LP: #{bug.id} "{bug.title}"\n{bug.description}')
+        logger.debug(bug.tags)
         multiple = False
         packages = []
         prod_archive_line = ""
@@ -304,14 +302,14 @@ def cloudberry_cqa_verified(lp, yes: bool, bugID: int) -> bool:
         # Parse the package list and the production archive in the bug description.
         for idx, line in enumerate(lines):
             if line.startswith("Package: "):
-                debug(line)
+                logger.debug(line)
                 if line.endswith(","):
                     multiple = True
                     packages.append(line[9:-1])
                 else:
                     packages = line[9:].split(",")
             elif multiple is True:
-                debug(line)
+                logger.debug(line)
                 if not line.endswith(","):
                     multiple = False
                     packages.append(line.strip())
@@ -321,18 +319,18 @@ def cloudberry_cqa_verified(lp, yes: bool, bugID: int) -> bool:
                 prod_archive_line = lines[idx + 2]
         # Skip the bug when it found no production archive.
         if not prod_archive_line:
-            warning("It can not find the production archive.")
+            logger.warning("It can not find the production archive.")
             continue
-        debug(prod_archive_line)
+        logger.debug(prod_archive_line)
         # Parse the package versions.
         for idx, line in enumerate(packages):
             result = pattern.match(line)
             if not result:
-                warning(f"No pattern match for '{line}'")
+                logger.warning(f"No pattern match for '{line}'")
                 continue
             packages[idx] = (result.group(1), result.group(2))
-        debug(packages)
-        info(f'Checking "{prod_archive_line}" ...')
+        logger.debug(packages)
+        logger.info(f'Checking "{prod_archive_line}" ...')
         # Check if the production archive provided the packages and versions.
         with TemporaryDirectory() as tmpdir:
             failed = False
@@ -346,7 +344,7 @@ def cloudberry_cqa_verified(lp, yes: bool, bugID: int) -> bool:
                     codename = item
                     break
             if not codename:
-                error(f"'{prod_archive_line}' is not supported.")
+                logger.error(f"'{prod_archive_line}' is not supported.")
                 no_error = False
                 continue
             # Setup the temporary apt dir to include the production archive.
@@ -374,7 +372,7 @@ def cloudberry_cqa_verified(lp, yes: bool, bugID: int) -> bool:
             )
             # Skip the bug when it found some error in the production archive.
             if returncode == 100:
-                warning(output)
+                logger.warning(output)
                 continue
             # Use the temporary apt dir to compare the package versions.
             for pkg, ver in packages:
@@ -393,21 +391,24 @@ def cloudberry_cqa_verified(lp, yes: bool, bugID: int) -> bool:
                             if apt_pkg.version_compare(archive_ver, ver) >= 0:
                                 print(f"{line} >= {ver}")
                             else:
-                                error(f"{line} < {ver}")
+                                logger.error(f"{line} < {ver}")
                                 failed = True
                                 no_error = False
             # Tag "cqa-verified" if no failure.
-            if not failed:
-                if not args.dry_run and _yes_or_ask(
+            if (
+                not failed
+                and not args.dry_run
+                and _yes_or_ask(
                     yes,
                     f'Would you like to tag "cqa-verified" for LP: #{bug.id} "{bug.title}"?',
-                ):
-                    tags = bug.tags.copy()
-                    tags.append("cqa-verified")
-                    if f"oem-scripts-{oem_scripts.__version__}" not in tags:
-                        tags.append(f"oem-scripts-{oem_scripts.__version__}")
-                    bug.tags = tags
-                    bug.lp_save()
+                )
+            ):
+                tags = bug.tags.copy()
+                tags.append("cqa-verified")
+                if f"oem-scripts-{oem_scripts.__version__}" not in tags:
+                    tags.append(f"oem-scripts-{oem_scripts.__version__}")
+                bug.tags = tags
+                bug.lp_save()
     return no_error
 
 
@@ -423,8 +424,9 @@ def attach_file_to_bug(
     if comment is None:
         comment = ""
 
-    adata = open(file_path, "rb").read()
-    debug("opening file: %s" % file_path)
+    with open(file_path, "rb") as f:
+        adata = f.read()
+    logger.debug(f"opening file: {file_path}")
 
     bt.bug.addAttachment(comment=comment, filename=name, data=adata)
     bt.lp_save()
@@ -466,7 +468,7 @@ def sync_bug_comments(
             commenter = f"{person} commented:" + "\n"
 
             new_content = comment_header + commenter + content
-            debug(new_content)
+            logger.debug(new_content)
             to_bug_bt.bug.newMessage(content=new_content)
             to_bug_bt.lp_save()
 
@@ -511,9 +513,9 @@ elif args.subcommand == "cleanup":
     cleanup_bug(lp, args.bugID, args.yes)
 elif args.subcommand == "cqa-verify":
     if cloudberry_cqa_verified(lp, args.yes, args.bugID):
-        exit(0)
+        sys.exit(0)
     else:
-        exit(1)
+        sys.exit(1)
 elif args.subcommand == "attach":
     attach_file_to_bug(
         lp, args.filepath, args.bugID, name=args.name, comment=args.comment

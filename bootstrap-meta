@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 # Copyright (C) 2021  Canonical Ltd.
 # Author: Shih-Yuan Lee (FourDollars) <sylee@canonical.com>
 #
@@ -19,16 +18,19 @@
 
 import argparse
 import collections
-import jinja2
 import json
-import lazr
-import oem_scripts
+import logging
 import os
 import re
 import shutil
-
+import sys
 from copy import copy
-from logging import info, warning, error, critical
+from tempfile import TemporaryDirectory
+
+import jinja2
+import lazr
+
+import oem_scripts
 from oem_scripts import (
     ALLOWED_KERNEL_META_LIST,
     TAG_LIST,
@@ -39,10 +41,11 @@ from oem_scripts import (
 )
 from oem_scripts.LaunchpadLogin import LaunchpadLogin
 from oem_scripts.logging import setup_logging
-from tempfile import TemporaryDirectory
+
+logger = logging.getLogger(__name__)
 
 
-class BootstrapMeta(object):
+class BootstrapMeta:
     def __init__(self, platformJson, lp, kernel_meta):
         self.kernel_meta = kernel_meta
         self.lp = lp
@@ -71,7 +74,7 @@ class BootstrapMeta(object):
                 + "-meta"
             )
         else:
-            raise Exception("Not supported")
+            raise ValueError("Not supported")
 
     def create_bug(self, title, description, importance, status):
         project = lp.projects["oem-priority"]
@@ -82,7 +85,7 @@ class BootstrapMeta(object):
             information_type="Public",
             tags=TAG_LIST,
         )
-        info("meta package public bug: " + bug.web_link)
+        logger.info("meta package public bug: " + bug.web_link)
 
         for task in bug.bug_tasks:
             task.status = status
@@ -144,7 +147,7 @@ class BootstrapMeta(object):
             if not self.market_name.startswith("Lenovo "):
                 self.market_name = "Lenovo " + self.market_name
         else:
-            raise Exception("Not supported")
+            raise ValueError("Not supported")
 
     def search_meta_bug(
         self,
@@ -156,12 +159,12 @@ class BootstrapMeta(object):
         update_git=False,
     ):
         if update_bug and update_git:
-            critical("This should not happen.")
-            exit(1)
+            logger.critical("This should not happen.")
+            sys.exit(1)
 
         if not update_bug and not update_git:
-            critical("This should not happen.")
-            exit(1)
+            logger.critical("This should not happen.")
+            sys.exit(1)
 
         if update_bug:
             question_prefix = "Do you want to update"
@@ -199,10 +202,10 @@ class BootstrapMeta(object):
 
         if candidate is None:
             if found:
-                exit(0)
+                sys.exit(0)
             else:
-                error("Please use create-sru-bug to create the SRU bug first.")
-                exit(1)
+                logger.error("Please use create-sru-bug to create the SRU bug first.")
+                sys.exit(1)
 
         return candidate
 
@@ -263,10 +266,10 @@ class BootstrapMetaSRU(BootstrapMeta):
                 if self.output:
                     self.output.write(f"{bug.id}\n")
                 if lp.service_root != "https://api.launchpad.net/":
-                    error(f'{bug.web_link} - "{bug.title}" has been created.')
+                    logger.error(f'{bug.web_link} - "{bug.title}" has been created.')
                 else:
-                    error(f'LP: #{bug.id} - "{bug.title}" has been created.')
-                exit(1)
+                    logger.error(f'LP: #{bug.id} - "{bug.title}" has been created.')
+                sys.exit(1)
         title = (
             f"[DRAFT] Update the hardware support for {self.market_name} in {self.meta}"
         )
@@ -292,7 +295,7 @@ class BootstrapMetaSRU(BootstrapMeta):
         bug.description = self._read_from_template()
         bug.lp_save()
 
-        subscriptions = list(map(lambda x: x.person.name, bug.subscriptions))
+        subscriptions = [x.person.name for x in bug.subscriptions]
         tags = copy(bug.tags)
         if ready and release:
             for subscriber in ("oem-solutions-engineers", "ubuntu-sponsors"):
@@ -311,7 +314,7 @@ class BootstrapMetaSRU(BootstrapMeta):
                 try:
                     bug.unsubscribe(person=lp.people["ubuntu-sponsors"])
                 except lazr.restfulclient.errors.Unauthorized:
-                    warning(
+                    logger.warning(
                         f"{lp.me.display_name} doesn't have the permission to unsubscribe ubuntu-sponsors."
                     )
             if "ubuntu-sru" not in subscriptions:
@@ -329,7 +332,7 @@ class BootstrapMetaSRU(BootstrapMeta):
                 try:
                     bug.unsubscribe(person=lp.people["ubuntu-sru"])
                 except lazr.restfulclient.errors.Unauthorized:
-                    warning(
+                    logger.warning(
                         f"{lp.me.display_name} doesn't have the permission to unsubscribe ubuntu-sru."
                     )
         else:
@@ -341,27 +344,29 @@ class BootstrapMetaSRU(BootstrapMeta):
                 try:
                     bug.unsubscribe(person=lp.people["ubuntu-desktop"])
                 except lazr.restfulclient.errors.Unauthorized:
-                    warning(
+                    logger.warning(
                         f"{lp.me.display_name} doesn't have the permission to unsubscribe ubuntu-desktop."
                     )
             if "ubuntu-sponsors" in subscriptions:
                 try:
                     bug.unsubscribe(person=lp.people["ubuntu-sponsors"])
                 except lazr.restfulclient.errors.Unauthorized:
-                    warning(
+                    logger.warning(
                         f"{lp.me.display_name} doesn't have the permission to unsubscribe ubuntu-sponsors."
                     )
             if "ubuntu-sru" in subscriptions:
                 try:
                     bug.unsubscribe(person=lp.people["ubuntu-sru"])
                 except lazr.restfulclient.errors.Unauthorized:
-                    warning(
+                    logger.warning(
                         f"{lp.me.display_name} doesn't have the permission to unsubscribe ubuntu-sru."
                     )
         for tag in bug.tags:
-            if tag.startswith("oem-scripts-"):
-                if tag[len("oem-scripts-") :] != oem_scripts.__version__:
-                    tags.remove(tag)
+            if (
+                tag.startswith("oem-scripts-")
+                and tag[len("oem-scripts-") :] != oem_scripts.__version__
+            ):
+                tags.remove(tag)
         for tag in TAG_LIST:
             if tag not in tags:
                 tags.append(tag)
@@ -393,7 +398,7 @@ class BootstrapMetaSRU(BootstrapMeta):
             try:
                 task.lp_save()
             except lazr.restfulclient.errors.Unauthorized:
-                warning(
+                logger.warning(
                     f'{lp.me.display_name} doesn\'t have the permission to change the status of "{task.bug_target_name}".'
                 )
 
@@ -404,14 +409,14 @@ class BootstrapMetaSRU(BootstrapMeta):
             try:
                 task.lp_save()
             except lazr.restfulclient.errors.Unauthorized:
-                warning(
+                logger.warning(
                     f'{lp.me.display_name} doesn\'t have the permission to add the task for "{task.bug_target_name}".'
                 )
 
         if lp.service_root != "https://api.launchpad.net/":
-            info(f'{bug.web_link} - "{bug.title}" has been updated.')
+            logger.info(f'{bug.web_link} - "{bug.title}" has been updated.')
         else:
-            info(f'LP: #{bug.id} - "{bug.title}" has been updated.')
+            logger.info(f'LP: #{bug.id} - "{bug.title}" has been updated.')
 
 
 class BootstrapMetaGit(BootstrapMeta):
@@ -421,8 +426,8 @@ class BootstrapMetaGit(BootstrapMeta):
 
     def update(self, yes=False, sru=False, mir=False, dryrun=False):
         if sru and mir:
-            critical("This should not happen.")
-            exit(1)
+            logger.critical("This should not happen.")
+            sys.exit(1)
         if sru:
             pattern = re.compile(
                 rf".*Update the hardware support for .* in {self.meta}.*"
@@ -432,12 +437,12 @@ class BootstrapMetaGit(BootstrapMeta):
         bug = self.search_meta_bug(
             pattern=pattern, yes=yes, dryrun=dryrun, update_git=True
         )
-        info(f'LP: #{bug.id} "{bug.title}"')
+        logger.info(f'LP: #{bug.id} "{bug.title}"')
         if self.group:
             branch = f"{self.group}.{self.platform}-focal-ubuntu"
         else:
             branch = f"{self.platform}-focal-ubuntu"
-        kernel_flavour, _, market_name, ids = _get_items_from_git(
+        _kernel_flavour, _, _market_name, ids = _get_items_from_git(
             self.project, branch, self.meta
         )
         meta_bug = self.json.get("metabug", "")
@@ -604,13 +609,13 @@ class BootstrapMetaGit(BootstrapMeta):
             _run_command(["git", "add", "."])
             out, _, _ = _run_command(["git", "diff", "--color=always", "--cached"])
             if out != b"":
-                warning("$ git diff")
+                logger.warning("$ git diff")
                 print(out)
                 if args.dryrun:
-                    warning(
+                    logger.warning(
                         f"The update of the '{branch}' branch of {self.meta}'s Git repository is skipped on demand."
                     )
-                    exit(1)
+                    sys.exit(1)
                 elif yes_or_ask(
                     yes,
                     f"Do you want to commit and push the changes above into the '{branch}' branch of {self.meta}'s Git repository?",
@@ -625,12 +630,12 @@ class BootstrapMetaGit(BootstrapMeta):
                         ]
                     )
                     _run_command(["git", "push"])
-                    exit(0)
+                    sys.exit(0)
             else:
-                info(
+                logger.info(
                     f"The '{branch}' branch of {self.meta} in Git repository looks fine."
                 )
-                exit(0)
+                sys.exit(0)
 
 
 parser = argparse.ArgumentParser(
