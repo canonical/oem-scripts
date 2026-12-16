@@ -1,3 +1,14 @@
+oem-scripts (2.76) resolute; urgency=medium
+
+  [ Kai-Chuan Hsieh ]
+  * fix: Check project archive after noble for somerville
+  * fix: Download from git.launchpad.net by requests instead of wget
+
+  [ Shih-Yuan Lee (FourDollars) ]
+  * mir-bug: avoid KeyError when certify-planning is absent with --assume-certified
+
+ -- Shih-Yuan Lee <sylee@canonical.com>  Wed, 16 Dec 2026 02:26:50 +0000
+
 oem-scripts (2.75) resolute; urgency=medium
 
   * mir-bug: check Jira certification ticket status; add reusable Jira
