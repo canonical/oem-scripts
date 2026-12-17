@@ -443,11 +443,14 @@ debian-tag = {branch}_%(version)s
     else:
         raise ValueError("Unsupported series")
 
+    # Only add Priority before 26.04.
+    release_version = float(versions[series].split(" ")[0])
+    priority = "" if release_version >= 26.04 else "Priority: optional\n"
+
     with open("control", "w") as f:
         f.write(f"""Source: {meta}
 Section: misc
-Priority: optional
-Maintainer: Commercial Engineering <commercial-engineering@canonical.com>
+{priority}Maintainer: Commercial Engineering <commercial-engineering@canonical.com>
 Build-Depends: debhelper-compat (= {debhelper_version}), dh-modaliases
 Standards-Version: {debian_policy}
 Vcs-Git: {git_abbr}
