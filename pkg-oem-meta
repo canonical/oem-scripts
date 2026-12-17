@@ -429,7 +429,7 @@ debian-tag = {branch}_%(version)s
         platformsStr = platformStr + "."
 
     if series == "resolute":
-        debian_policy = "4.7.3"
+        debian_policy = "4.7.4"
         debhelper_version = "13"
     elif series == "noble":
         debian_policy = "4.6.2"
