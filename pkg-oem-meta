@@ -517,9 +517,12 @@ License: GPL-3
         f.write(f"{source_file} /etc/apt/sources.list.d/\n")
 
     with open("lintian-overrides", "w") as f:
+        f.write("# The OEM metapackage enables the vendor APT archive for hardware support.\n")
         f.write(f"{meta}: package-installs-apt-sources\n")
+        f.write("# Ubuntu uses Modaliases to match this metapackage to supported hardware.\n")
         f.write(f"{meta}: unknown-field Modaliases\n")
-        f.write(f"{meta}: unknown-field Ubuntu-Oem-Kernel-Flavour")
+        f.write("# Ubuntu uses this field to select the kernel flavour for the hardware.\n")
+        f.write(f"{meta}: unknown-field Ubuntu-Oem-Kernel-Flavour\n")
 
     with open("modaliases", "w") as f:
         if "bios_id" in vars(args).keys():
