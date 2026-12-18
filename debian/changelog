@@ -1,3 +1,19 @@
+oem-scripts (2.77) resolute; urgency=medium
+
+  [ Shih-Yuan Lee (FourDollars) ]
+  * ruff: fix all Python 3 scripts and add debian/tests/ruff
+  * ci: upgrade GitHub Actions to Node.js 24 versions
+
+  [ Bin Li ]
+  * pkg-oem-meta: Fix the known lintian warnings and errors
+  * Fix out-of-date-standards-version
+  * Drop Priority from debian/control for 26.04 and later
+
+  [ Thomas Chen ]
+  * Stop hosting oem-metapackage-mir-check, use ubuntu-archive-tools again
+
+ -- Thomas Chen <thomas.chen@canonical.com>  Fri, 18 Dec 2026 09:58:20 +0800
+
 oem-scripts (2.76) resolute; urgency=medium
 
   [ Kai-Chuan Hsieh ]

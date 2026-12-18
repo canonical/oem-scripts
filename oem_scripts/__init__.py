@@ -24,7 +24,7 @@ from tempfile import TemporaryDirectory
 
 logger = logging.getLogger(__name__)
 
-__version__ = "2.76"
+__version__ = "2.77"
 
 ALLOWED_KERNEL_META_LIST = (
     "linux-oem-20.04d",
