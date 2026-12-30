@@ -1,6 +1,4 @@
 self-hosted-runner:
   labels:
-    - oem-enablement
-    - amd64
-    - noble
-    - medium
+    # actionlint's built-in label list predates the ubuntu-26.04 GitHub-hosted runner (public preview).
+    - ubuntu-26.04

@@ -3,16 +3,17 @@
 # Helper script to `bind' private to public bug.
 
 import argparse
-import logging
-import re
-import os
-import requests
-from requests.auth import HTTPBasicAuth
 import json
+import logging
+import os
+import re
+from configparser import ConfigParser
 
 import lazr.restfulclient.resource
+import requests
+from requests.auth import HTTPBasicAuth
+
 from oem_scripts.LaunchpadLogin import LaunchpadLogin
-from configparser import ConfigParser
 
 HWE_PUBLIC_PROJECT = "hwe-next"
 OEM_PUBLIC_PROJECT = "oem-priority"
@@ -72,7 +73,7 @@ def link_bugs(public_bugnum, privates, ihv):
 
             if re.search(tag, bug.description) is None:
                 # Add the referenced public bug to the private bug, if it's not in already.
-                bug.description += "\n\n{}\n".format(tag)
+                bug.description += f"\n\n{tag}\n"
                 bug.lp_save()
             else:
                 log.warning("Bug already linked to public bug " + tag)
@@ -100,12 +101,12 @@ def link_bugs(public_bugnum, privates, ihv):
 
         if ihv == "hwe":
             hwe_next = lp.projects[HWE_PUBLIC_PROJECT]
-            sub_url = "%s~%s" % (lp._root_uri, "canonical-hwe-team")
+            sub_url = f"{lp._root_uri}~canonical-hwe-team"
             pub_bug.subscribe(person=sub_url)
             remote_bug_tag(pub_bug, "hwe-needs-public-bug")
         elif ihv == "swe":
             hwe_next = lp.projects[OEM_PUBLIC_PROJECT]
-            sub_url = "%s~%s" % (lp._root_uri, "oem-solutions-engineers")
+            sub_url = f"{lp._root_uri}~oem-solutions-engineers"
             pub_bug.subscribe(person=sub_url)
             remote_bug_tag(pub_bug, "swe-needs-public-bug")
         else:
@@ -136,7 +137,7 @@ def link_priv_bugs(main_bugnum, privates, ihv, watch):
 
         if re.search(tag, bug.description) is None:
             # Add the referenced main bug to the private bug, if it's not in already.
-            bug.description += "\n\n{}\n".format(tag)
+            bug.description += f"\n\n{tag}\n"
             bug.lp_save()
         else:
             log.warning("Bug already linked to main bug " + tag)
@@ -150,11 +151,11 @@ def add_bug_task(bug, bug_task):
     # Check if already have the requested
     for i in bug.bug_tasks:
         if bug_task.name == i.bug_target_name:
-            log.warning("Also-affects on {} already complete.".format(bug_task))
+            log.warning(f"Also-affects on {bug_task} already complete.")
             return
     bug.addTask(target=bug_task)
     bug.lp_save()
-    log.info("Also-affects on {} successful.".format(bug_task))
+    log.info(f"Also-affects on {bug_task} successful.")
 
 
 def remote_bug_tag(bug, tag):
@@ -168,7 +169,7 @@ def remote_bug_tag(bug, tag):
 
 def add_bug_tags(bug, tags):
     """add tags to the bug."""
-    log.info("Add tags {} to bug {}".format(tags, bug.web_link))
+    log.info(f"Add tags {tags} to bug {bug.web_link}")
     new_tags = []
     for tag_to_add in tags:
         if tag_to_add not in bug.tags:
@@ -216,7 +217,7 @@ bug-bind.py -w private_bugnumber private_bugnumber1 private_bugnumber2..."""
     if args.vebose:
         log.setLevel(logging.DEBUG)
     if args.ihv not in ["swe", "hwe", "intel", "amd", "nvidia", "lsi", "emulex"]:
-        raise Exception(
+        raise ValueError(
             'Expecting "swe", "hwe", "intel", "amd", "nvidia", "lsi", "emulex" for ihv'
         )
     if len(private_bugs) == 0:

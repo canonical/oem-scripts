@@ -1,0 +1,24 @@
+#!/bin/bash
+
+set -euo pipefail
+
+if ! command -v ruff >/dev/null 2>&1; then
+    echo "SKIP: ruff is not installed."
+    exit 77
+fi
+
+mapfile -d '' -t python_files < <(
+    find . \
+        -path './.git' -prune -o \
+        -path '*/__pycache__' -prune -o \
+        -path './.ruff_cache' -prune -o \
+        -type f \( -name '*.py' -o -exec awk 'BEGIN { rc = 1 } FNR == 1 { rc = (/^#!.*python/ ? 0 : 1); exit } END { exit rc }' {} \; \) -print0 |
+    sort -z -u
+)
+
+if [ "${#python_files[@]}" -eq 0 ]; then
+    echo "No Python 3 scripts found." >&2
+    exit 1
+fi
+
+ruff check --no-cache "${python_files[@]}"

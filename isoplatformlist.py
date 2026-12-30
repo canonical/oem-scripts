@@ -1,13 +1,16 @@
 #! /usr/bin/env python3
 
-import os
-import sys
-import subprocess
-import tempfile
-import shutil
 import argparse
 import logging
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
 import yaml
+
+logger = logging.getLogger(__name__)
 
 series_codename_map = {"noble": "numbat", "resolute": "raccoon"}
 
@@ -91,7 +94,7 @@ def main():
     )
 
     if len(sys.argv) < 2:
-        logging.error(f"Usage: {sys.argv[0]} <path-to-iso>")
+        logger.error(f"Usage: {sys.argv[0]} <path-to-iso>")
         sys.exit(1)
     iso_path = args.iso_path
     filename = "ubuntu_dist_channel"
@@ -102,24 +105,24 @@ def main():
         mount_iso(iso_path, mount_point)
         target_file = find_file(mount_point, filename)
         if not target_file:
-            logging.error(f"{filename} not found in ISO!")
+            logger.error(f"{filename} not found in ISO!")
             sys.exit(2)
         desc_line = get_description_line(target_file)
         if not desc_line:
-            logging.error("No non-comment description line found in the file!")
+            logger.error("No non-comment description line found in the file!")
             sys.exit(3)
-        logging.debug(f"Description line: {desc_line}")
+        logger.debug(f"Description line: {desc_line}")
         info = parse_description(desc_line)
-        logging.debug("Parsed info fields:")
+        logger.debug("Parsed info fields:")
         for idx, field in enumerate(info):
-            logging.debug(f"  Field {idx}: {field}")
+            logger.debug(f"  Field {idx}: {field}")
         # process as specified
         try:
             project = info[2]
             series = info[3]
             kernel = f"{info[4]}-{info[5]}"
         except IndexError:
-            logging.error(
+            logger.error(
                 "Not enough fields in description string to extract variables."
             )
             sys.exit(4)
@@ -128,17 +131,17 @@ def main():
             try:
                 release = series_release_map[series]
                 kernel_meta = f"linux-generic-hwe-{release}"
-            except KeyError as e:
-                logging.error(f"series error: {series}")
+            except KeyError:
+                logger.error(f"series error: {series}")
                 sys.exit(0)
         else:
             kernel_meta = f"linux-{kernel}"
         packages_file = find_directory_with_packages(mount_point, series, project)
         if packages_file:
-            logging.debug(f"Found Packages file at: {packages_file}")
+            logger.debug(f"Found Packages file at: {packages_file}")
             packages_list = parse_packages_file(packages_file)
             if not packages_list:
-                logging.error(
+                logger.error(
                     "No valid package entries found in the Packages file. Exiting."
                 )
                 sys.exit(5)
@@ -156,15 +159,15 @@ def main():
             yaml_string = yaml.dump(platforms, sort_keys=False)
             print(yaml_string)
         else:
-            logging.error(
+            logger.error(
                 f"No Packages file found under directory canonical_{series}_{project}-meta."
             )
             sys.exit(4)
     finally:
         try:
             unmount_iso(mount_point)
-        except Exception as e:
-            logging.error(f"Warning: failed to unmount: {e}")
+        except (subprocess.CalledProcessError, OSError) as e:
+            logger.error(f"Warning: failed to unmount: {e}")
         shutil.rmtree(temp_dir)
 
 

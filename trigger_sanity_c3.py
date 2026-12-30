@@ -33,16 +33,32 @@ Note: when optional parameters are not provided, the workflow uses its own
 defaults.
 """
 
-import subprocess
-import json
-import os
-import sys
-import logging
 import argparse
 import configparser
-from pathlib import Path
+import json
+import logging
+import os
+import subprocess
+import sys
 import time
+from http.client import HTTPException
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+
 from oem_scripts.gh_actions_api import GitHubActionsAPI
+
+GITHUB_API_ERRORS = (
+    HTTPError,
+    URLError,
+    OSError,
+    HTTPException,
+    json.JSONDecodeError,
+    UnicodeDecodeError,
+    ValueError,
+    KeyError,
+    IndexError,
+    TypeError,
+)
 
 OEM_SCRIPTS_CONFIG = Path.home() / ".config" / "oem-scripts" / "config.ini"
 C3_V2_API_CLI = os.path.join(os.path.dirname(__file__), "c3-v2-api.py")
@@ -90,7 +106,7 @@ def get_github_actions_connection(owner, repo):
 
     try:
         return GitHubActionsAPI(token=github_token, owner=owner, repo=repo)
-    except Exception as e:
+    except ValueError as e:
         logger.error(f"Failed to initialize GitHub Actions API: {e}")
         sys.exit(1)
 
@@ -122,6 +138,7 @@ def is_ping_online(ip_address):
     try:
         response = subprocess.run(
             ["ping", "-c", "1", "-W", str(SSH_TIMEOUT), ip_address],
+            check=False,
             stdout=subprocess.DEVNULL,
             timeout=10,
         )
@@ -145,6 +162,7 @@ def get_linked_labresources():
                 "--get",
                 "/api/v2/linked-labresources/?datacentre__name__iexact=tel-l10&pagination=limitoffset&limit=0&format=json",
             ],
+            check=False,
             capture_output=True,
             text=True,
         )
@@ -177,7 +195,10 @@ def get_linked_labresources():
             logger.info(f"Fetching next page: {next_page}")
 
             result = subprocess.run(
-                [C3_V2_API_CLI, "--get", next_page], capture_output=True, text=True
+                [C3_V2_API_CLI, "--get", next_page],
+                check=False,
+                capture_output=True,
+                text=True,
             )
             response_data = clean_json_string(result.stdout)
             if not response_data:
@@ -312,6 +333,7 @@ def get_supported_cids(available_cids, iso_url, platform_info_dir):
         try:
             result = subprocess.run(
                 [C3_V2_API_CLI, "--get", f"/api/v2/machines/{cid}"],
+                check=False,
                 capture_output=True,
                 text=True,
             )
@@ -401,7 +423,7 @@ def trigger_github_action(api, workflow_id, branch, parameters, dry_run=False):
                     else 0
                 )
                 logger.debug(f"Last run number before trigger: {last_run_number}")
-            except Exception as e:
+            except GITHUB_API_ERRORS as e:
                 logger.warning(f"Could not get existing runs: {e}")
                 last_run_number = 0
 
@@ -432,14 +454,14 @@ def trigger_github_action(api, workflow_id, branch, parameters, dry_run=False):
                                     f"Successfully triggered workflow: {workflow_id} - Run #{run_number} (ID: {run_id})"
                                 )
                                 return run_id
-                except Exception as e:
+                except GITHUB_API_ERRORS as e:
                     logger.debug(f"Polling attempt {attempt + 1}: {e}")
 
             logger.error(
                 "Workflow triggered but could not find new run ID after polling"
             )
             return False
-    except Exception as e:
+    except GITHUB_API_ERRORS as e:
         logger.error(f"Failed to trigger GitHub Actions workflow: {e}")
         return False
 
@@ -479,7 +501,7 @@ def verify_github_workflow_success(api, run_id, wait_timeout):
                     f"Workflow run #{run_number} failed with conclusion: {conclusion}"
                 )
                 return False
-        except Exception as e:
+        except GITHUB_API_ERRORS as e:
             logger.error(f"Error fetching workflow status on attempt {attempt}: {e}")
             time.sleep(SLEEP_TIME)
 
@@ -652,10 +674,9 @@ def main():
     if len(args.cid) == 1:
         # Single CID is provided, used for canary deployment
         cid = args.cid[0]
-        if args.platform_info_dir:
-            if is_reserved_cid(args.platform_info_dir, cid):
-                logger.info(f"{cid} is reserved in daily-sanity-exclude.json. Skip...")
-                sys.exit(2)
+        if args.platform_info_dir and is_reserved_cid(args.platform_info_dir, cid):
+            logger.info(f"{cid} is reserved in daily-sanity-exclude.json. Skip...")
+            sys.exit(2)
 
         logger.info(f"Using provided CID: {cid}")
         if not has_existing_queue(cid):
@@ -690,12 +711,9 @@ def main():
         )
         selected_cids = []
         for cid in args.cid:
-            if args.platform_info_dir:
-                if is_reserved_cid(args.platform_info_dir, cid):
-                    logger.info(
-                        f"{cid} is reserved in daily-sanity-exclude.json. Skip..."
-                    )
-                    continue
+            if args.platform_info_dir and is_reserved_cid(args.platform_info_dir, cid):
+                logger.info(f"{cid} is reserved in daily-sanity-exclude.json. Skip...")
+                continue
 
             if cid not in supported_cids:
                 logger.warning(

@@ -4,18 +4,20 @@ on:
   push:
     tags:
       - '[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+'
 
 jobs:
   validate:
     name: Validate and build release artifacts
-    runs-on: [self-hosted, oem-enablement, amd64, noble, medium]
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     outputs:
       version: ${{ steps.metadata.outputs.version }}
+      series: ${{ steps.metadata.outputs.series }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -24,65 +26,34 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(dpkg-parsechangelog --show-field Version)
-          DISTRIBUTION=$(dpkg-parsechangelog --show-field Distribution)
+          SERIES=$(dpkg-parsechangelog --show-field Distribution)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "series=$SERIES" >> "$GITHUB_OUTPUT"
 
-          if [ "$GITHUB_REF_NAME" != "$VERSION" ] || [ "$DISTRIBUTION" != resolute ]; then
-            printf 'Tag %s must match changelog version %s for resolute; distribution is %s.\n' \
-              "$GITHUB_REF_NAME" "$VERSION" "$DISTRIBUTION" >&2
+          if [ "$SERIES" = UNRELEASED ]; then
+            echo 'Changelog distribution is UNRELEASED; set the target series.' >&2
             exit 1
           fi
 
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
-            printf 'Release tag %s must point to a commit reachable from master.\n' \
+          if [ "$GITHUB_REF_NAME" != "$VERSION" ]; then
+            printf 'Tag %s must match changelog version %s.\n' "$GITHUB_REF_NAME" "$VERSION" >&2
+            exit 1
+          fi
+
+          PY_VERSION=$(python3 -c 'import oem_scripts; print(oem_scripts.__version__)')
+          if [ "$GITHUB_REF_NAME" != "$PY_VERSION" ]; then
+            printf 'Tag %s must match oem_scripts.__version__ %s.\n' "$GITHUB_REF_NAME" "$PY_VERSION" >&2
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            printf 'Release tag %s must point to a commit reachable from main.\n' \
               "$GITHUB_REF_NAME" >&2
             exit 1
           fi
 
-      - name: Install package build dependencies
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
-            acl autopkgtest cloud-image-utils devscripts distro-info dpkg-dev equivs \
-            qemu-system-x86 qemu-utils
-          sudo mk-build-deps --install --remove \
-            --tool 'apt-get --yes --no-install-recommends' debian/control
-
-      - name: Enable KVM access
-        run: |
-          set -euo pipefail
-          if [ ! -c /dev/kvm ]; then
-            echo 'Error: this runner does not expose /dev/kvm' >&2
-            exit 1
-          fi
-          sudo setfacl --modify "u:$(id --user):rw" /dev/kvm
-          test -r /dev/kvm
-          test -w /dev/kvm
-
-      - name: Run isolated autopkgtests
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/autopkgtest-home"
-          set +e
-          HOME="$RUNNER_TEMP/autopkgtest-home" ./run-autopkgtest qemu resolute
-          status=$?
-          set -e
-
-          if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then
-            exit "$status"
-          fi
-
-      - name: Upload autopkgtest logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: autopkgtest-${{ github.sha }}
-          path: |
-            autopkgtest-build-qemu-*-resolute-summary.log
-            autopkgtest-build-qemu-*-resolute-complete.log
-            autopkgtest-build-qemu-*-resolute
-          if-no-files-found: warn
+      - name: Run autopkgtests
+        uses: ./.github/actions/autopkgtest
 
       - name: Build Debian artifacts
         run: |
@@ -120,21 +91,24 @@ jobs:
           [ "${#source_tar[@]}" -eq 1 ]
           [ "${#binary_debs[@]}" -ge 1 ]
           tar --list --file "${source_tar[0]}" > "$RUNNER_TEMP/source-tar-contents"
-          if grep -F 'autopkgtest-build-qemu-' "$RUNNER_TEMP/source-tar-contents"; then
+          if grep -F 'autopkgtest-build-' "$RUNNER_TEMP/source-tar-contents"; then
             echo 'Generated autopkgtest output was included in the source package.' >&2
             exit 1
           fi
 
       - name: Upload Debian artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: debian-package-${{ github.sha }}
           path: ${{ runner.temp }}/debian-artifacts
           if-no-files-found: error
   publish-and-promote:
     needs: validate
-    runs-on: [self-hosted, oem-enablement, amd64, noble, medium]
+    runs-on: ubuntu-26.04
     timeout-minutes: 360
+    # GitHub retains only one pending concurrency job; a newer tagged run can cancel an
+    # older pending run. Do not push a new release tag until the preceding tagged workflow
+    # reaches a terminal state; rerun a cancelled pending tag only after the active release finishes.
     concurrency:
       group: oem-scripts-ppa-release
       cancel-in-progress: false
@@ -143,10 +117,10 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download Debian artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: debian-package-${{ github.sha }}
           path: release-artifacts
@@ -160,7 +134,7 @@ jobs:
 
       - name: Fetch release credentials from Vault
         id: vault
-        uses: hashicorp/vault-action@v3
+        uses: hashicorp/vault-action@v4
         with:
           url: ${{ secrets.VAULT_ADDR }}
           method: jwt
@@ -196,15 +170,16 @@ jobs:
       - name: Publish and promote package
         env:
           VERSION: ${{ needs.validate.outputs.version }}
+          SERIES: ${{ needs.validate.outputs.series }}
+          # dput verifies the upload signature against the keyring from the signing step.
+          GNUPGHOME: ${{ runner.temp }}/gnupg
           LAUNCHPAD_TOKEN: ${{ steps.vault.outputs.LP_OAUTH_TOKEN }}:${{ steps.vault.outputs.LP_OAUTH_TOKEN_SECRET }}:${{ steps.vault.outputs.LP_OAUTH_CONSUMER_KEY }}
         run: |
           set -euo pipefail
           VERSION=${VERSION:?}
+          SERIES=${SERIES:?}
           ARCHIVE='~oem-solutions-engineers/+archive/ubuntu/pc-enablement-tools'
-          FROM_ARCHIVE='https://api.launchpad.net/devel/~oem-solutions-engineers/+archive/ubuntu/pc-enablement-tools'
           SOURCE_NAME='oem-scripts'
-          MAX_ATTEMPTS=90
-          POLL_SECONDS=60
 
           source_entries() {
             local series=$1
@@ -229,96 +204,25 @@ jobs:
             printf '%s\n' "$response"
           }
 
-          binary_entries() {
-            local series=$1
-            local response
-            local args=(
-              ws.op==getPublishedBinaries
-              "distro_arch_series==https://api.launchpad.net/devel/ubuntu/$series/amd64"
-              "binary_name==$SOURCE_NAME"
-              "version==$VERSION"
-              pocket==Release
-              status==Published
-              exact_match==true
-              order_by_date==true
-            )
-            response=$(./lp-api get "$ARCHIVE" "${args[@]}")
-            if ! jq -e '.entries | type == "array"' <<<"$response" >/dev/null; then
-              echo "Launchpad returned an invalid binary response for $series." >&2
-              return 1
-            fi
-            printf '%s\n' "$response"
-          }
-
           has_exact_version() {
             jq -e --arg version "$VERSION" \
               '.entries[]? | select(.source_package_version == $version)' >/dev/null
           }
 
-          has_exact_binary() {
-            jq -e --arg version "$VERSION" \
-              '.entries[]? | select(.binary_package_version == $version)' >/dev/null
-          }
-
-          wait_for_binary() {
-            local series=$1
-            local entries
-            for _ in $(seq 1 "$MAX_ATTEMPTS"); do
-              entries=$(binary_entries "$series")
-              if has_exact_binary <<<"$entries"; then
-                printf '%s %s: Published\n' "$series" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
-                return 0
-              fi
-              sleep "$POLL_SECONDS"
-            done
-            printf 'Timed out waiting for %s %s in %s: https://launchpad.net/~oem-solutions-engineers/+archive/ubuntu/pc-enablement-tools\n' \
-              "$SOURCE_NAME" "$VERSION" "$series" >&2
-            return 1
-          }
-
-          source_pending=$(source_entries resolute Pending)
-          source_published=$(source_entries resolute Published)
-          source_all=$(source_entries resolute)
+          # Uploads only to the changelog series; copy to other series manually on Launchpad (see README.md, Release process).
+          source_pending=$(source_entries "$SERIES" Pending)
+          source_published=$(source_entries "$SERIES" Published)
+          source_all=$(source_entries "$SERIES")
           if has_exact_version <<<"$source_pending" || has_exact_version <<<"$source_published"; then
-            printf 'resolute %s: existing upload\n' "$VERSION" >> "$GITHUB_STEP_SUMMARY"
+            printf '%s %s: existing upload\n' "$SERIES" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
           elif has_exact_version <<<"$source_all"; then
             echo "Source version $VERSION exists in a terminal Launchpad state." >&2
             exit 1
           else
             dput ppa:oem-solutions-engineers/pc-enablement-tools \
               "release-artifacts/oem-scripts_${VERSION}_source.changes"
-            printf 'resolute %s: upload requested\n' "$VERSION" >> "$GITHUB_STEP_SUMMARY"
+            printf '%s %s: upload requested\n' "$SERIES" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
           fi
-          wait_for_binary resolute
-
-          for series in noble jammy focal; do
-            target_pending=$(source_entries "$series" Pending)
-            target_published=$(source_entries "$series" Published)
-            target_all=$(source_entries "$series")
-            target_binaries=$(binary_entries "$series")
-
-            if has_exact_binary <<<"$target_binaries"; then
-              printf '%s %s: already Published\n' "$series" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
-              continue
-            fi
-
-            if has_exact_version <<<"$target_pending" || has_exact_version <<<"$target_published"; then
-              printf '%s %s: existing copy\n' "$series" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
-            elif has_exact_version <<<"$target_all"; then
-              echo "Target version $VERSION exists in a terminal Launchpad state for $series." >&2
-              exit 1
-            else
-              ./lp-api post "$ARCHIVE" \
-                ws.op=copyPackage \
-                "source_name=$SOURCE_NAME" \
-                "version=$VERSION" \
-                "from_archive=$FROM_ARCHIVE" \
-                to_pocket=Release \
-                "to_series=$series"
-              printf '%s %s: copy requested\n' "$series" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
-            fi
-            wait_for_binary "$series"
-          done
 
       - name: Remove temporary signing keyring
         if: always()

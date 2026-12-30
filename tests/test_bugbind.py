@@ -18,16 +18,14 @@ class TestBugBind(unittest.TestCase):
             launchpadlib_dir="/tmp/launchpadlib",
         )
         self.bugbind.log.setLevel(logging.DEBUG)
-        pass
 
     def tearDown(self):
         self.bugbind = None
-        pass
 
     def test_bugformat(self):
-        with self.assertRaises(AssertionError) as content:
+        with self.assertRaises(AssertionError):
             self.bugbind.link_bugs("NOT A BUG NUMBER", [], "swe")
-        with self.assertRaises(AssertionError) as content:
+        with self.assertRaises(AssertionError):
             self.bugbind.link_bugs("1", ["NOT A BUG NUMBER"], "swe")
 
     @patch("lazr.restfulclient.resource.Entry.lp_save")

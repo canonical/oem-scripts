@@ -34,9 +34,10 @@ import json
 import logging
 import os
 import sys
-from typing import Dict, Optional, Any
-from urllib.request import Request, urlopen
+from http.client import HTTPException
+from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +47,9 @@ class GitHubActionsAPI:
 
     def __init__(
         self,
-        token: Optional[str] = None,
-        owner: Optional[str] = None,
-        repo: Optional[str] = None,
+        token: str | None = None,
+        owner: str | None = None,
+        repo: str | None = None,
     ):
         """
         Initialize GitHub Actions API client.
@@ -70,8 +71,8 @@ class GitHubActionsAPI:
         self.base_url = "https://api.github.com"
 
     def _make_request(
-        self, method: str, endpoint: str, data: Optional[Dict] = None
-    ) -> Optional[Dict]:
+        self, method: str, endpoint: str, data: dict | None = None
+    ) -> dict | None:
         """
         Make HTTP request to GitHub API.
 
@@ -105,7 +106,7 @@ class GitHubActionsAPI:
         except HTTPError as e:
             try:
                 error_body = e.read().decode("utf-8")
-            except Exception:
+            except (OSError, HTTPException, UnicodeDecodeError):
                 error_body = str(e)
             logger.error(f"HTTP Error {e.code}: {error_body}")
             raise
@@ -117,9 +118,9 @@ class GitHubActionsAPI:
         self,
         workflow_id: str,
         ref: str = "main",
-        inputs: Optional[Dict[str, Any]] = None,
-        owner: Optional[str] = None,
-        repo: Optional[str] = None,
+        inputs: dict[str, Any] | None = None,
+        owner: str | None = None,
+        repo: str | None = None,
     ) -> bool:
         """
         Trigger a GitHub Actions workflow run.
@@ -158,13 +159,18 @@ class GitHubActionsAPI:
             if inputs:
                 logger.info(f"Inputs: {json.dumps(inputs, indent=2)}")
             return True
-        except Exception as e:
+        except (
+            HTTPError,
+            URLError,
+            OSError,
+            HTTPException,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+        ) as e:
             logger.error(f"Failed to trigger workflow: {e}")
             return False
 
-    def list_workflows(
-        self, owner: Optional[str] = None, repo: Optional[str] = None
-    ) -> Dict:
+    def list_workflows(self, owner: str | None = None, repo: str | None = None) -> dict:
         """
         List all workflows in a repository.
 
@@ -186,11 +192,11 @@ class GitHubActionsAPI:
 
     def get_workflow_runs(
         self,
-        workflow_id: Optional[str] = None,
-        owner: Optional[str] = None,
-        repo: Optional[str] = None,
+        workflow_id: str | None = None,
+        owner: str | None = None,
+        repo: str | None = None,
         per_page: int = 10,
-    ) -> Dict:
+    ) -> dict:
         """
         Get workflow runs for a repository or specific workflow.
 
@@ -217,8 +223,8 @@ class GitHubActionsAPI:
         return self._make_request("GET", endpoint)
 
     def get_run_status(
-        self, run_id: int, owner: Optional[str] = None, repo: Optional[str] = None
-    ) -> Dict:
+        self, run_id: int, owner: str | None = None, repo: str | None = None
+    ) -> dict:
         """
         Get status of a specific workflow run.
 
@@ -362,7 +368,15 @@ def main():
             else 1
         )
 
-    except Exception as e:
+    except (
+        ValueError,
+        HTTPError,
+        URLError,
+        OSError,
+        HTTPException,
+        json.JSONDecodeError,
+        UnicodeDecodeError,
+    ) as e:
         logger.error(f"Error: {e}")
         return 1
 

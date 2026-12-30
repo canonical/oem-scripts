@@ -25,6 +25,12 @@ Tests: pkg-list
 Depends: @
 Restrictions: allow-stderr
 
+# Ruff is not packaged in every Ubuntu release (e.g. resolute), so fall back
+# to python3 at dependency resolution time and skip when ruff is absent.
+Tests: ruff
+Depends: @, ruff | python3
+Restrictions: skippable
+
 # Everything below drives the real Launchpad or the private OEM archive. It
 # needs credentials that only the CI credential setup installs, so each test
 # exits 77 when they are missing or the service is down; see

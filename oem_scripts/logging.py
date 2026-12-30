@@ -1,5 +1,3 @@
-#! /usr/bin/env python3
-# -*- coding: utf-8 -*-
 # Copyright (C) 2020  Canonical Ltd.
 # Author: Shih-Yuan Lee (FourDollars) <sylee@canonical.com>
 #
@@ -24,21 +22,24 @@ import sys
 def setup_logging(debug=False, quiet=False):
     if sys.stdout.isatty():
         logging.addLevelName(
-            logging.DEBUG, "\033[1;96m%s\033[1;0m" % logging.getLevelName(logging.DEBUG)
+            logging.DEBUG,
+            f"\033[1;96m{logging.getLevelName(logging.DEBUG)}\033[1;0m",
         )
         logging.addLevelName(
-            logging.INFO, "\033[1;32m%s\033[1;0m" % logging.getLevelName(logging.INFO)
+            logging.INFO,
+            f"\033[1;32m{logging.getLevelName(logging.INFO)}\033[1;0m",
         )
         logging.addLevelName(
             logging.WARNING,
-            "\033[1;33m%s\033[1;0m" % logging.getLevelName(logging.WARNING),
+            f"\033[1;33m{logging.getLevelName(logging.WARNING)}\033[1;0m",
         )
         logging.addLevelName(
-            logging.ERROR, "\033[1;31m%s\033[1;0m" % logging.getLevelName(logging.ERROR)
+            logging.ERROR,
+            f"\033[1;31m{logging.getLevelName(logging.ERROR)}\033[1;0m",
         )
         logging.addLevelName(
             logging.CRITICAL,
-            "\033[1;41m%s\033[1;0m" % logging.getLevelName(logging.CRITICAL),
+            f"\033[1;41m{logging.getLevelName(logging.CRITICAL)}\033[1;0m",
         )
     else:
         for level in (
@@ -48,7 +49,7 @@ def setup_logging(debug=False, quiet=False):
             logging.ERROR,
             logging.CRITICAL,
         ):
-            logging.addLevelName(level, "%s" % logging.getLevelName(level))
+            logging.addLevelName(level, f"{logging.getLevelName(level)}")
     if debug:
         logging.basicConfig(
             format="<%(levelname)s> %(message)s",

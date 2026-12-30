@@ -1,5 +1,4 @@
 #!/usr/bin/python3
-# -*- coding: utf-8 -*-
 # Copyright (C) 2026  Canonical Ltd.
 #
 # This program is free software; you can redistribute it and/or modify
@@ -86,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         # Keep the testbed's stderr clean; the caller redirects our stdout.
-        sys.stdout.write("%s - %s\n" % (self.address_string(), fmt % args))
+        sys.stdout.write(f"{self.address_string()} - {fmt % args}\n")
         sys.stdout.flush()
 
     # -- plumbing ---------------------------------------------------------
@@ -253,10 +252,8 @@ class Handler(BaseHTTPRequestHandler):
             if operation == "getFileUrls":
                 return self._send_json(
                     [
-                        f"{self.web_base}/{LIVEFS}/+build/{BUILD_ID}"
-                        f"/+files/livecd.ubuntu.initrd-generic",
-                        f"{self.web_base}/{LIVEFS}/+build/{BUILD_ID}"
-                        f"/+files/{MANIFEST}",
+                        f"{self.web_base}/{LIVEFS}/+build/{BUILD_ID}/+files/livecd.ubuntu.initrd-generic",
+                        f"{self.web_base}/{LIVEFS}/+build/{BUILD_ID}/+files/{MANIFEST}",
                     ]
                 )
             return self._send_json(
