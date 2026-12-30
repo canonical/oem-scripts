@@ -638,7 +638,7 @@ def deal_with_debian_modaliases(git_dir: str) -> bool:
 
     changed = False
     for i, modalias in enumerate(modaliases):
-        if "bc0Csc05*" not in modalias:
+        if modalias.startswith("alias pci:") and "bc0Csc05*" not in modalias:
             changed = True
             modaliases[i] = modalias.replace("* meta oem-", "bc0Csc05* meta oem-")
 
