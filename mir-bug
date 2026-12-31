@@ -901,12 +901,22 @@ def check_and_update_bug_attachments(
 
     with TemporaryDirectory() as tmpdir:
         os.chdir(tmpdir)
-        _run_command(
-            [
-                "wget",
-                "https://git.launchpad.net/ubuntu-archive-tools/plain/oem-metapackage-mir-check",
-            ]
-        )
+        # git.launchpad.net can return HTTP 421 to wget clients without ALPN.
+        checker = "oem-metapackage-mir-check"
+        url = f"https://git.launchpad.net/ubuntu-archive-tools/plain/{checker}"
+        try:
+            response = requests.get(url, timeout=60)
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            logger.critical(f"Failed to download {checker}: {exc}")
+            sys.exit(1)
+        if response.status_code != 200 or not response.content.startswith(b"#!"):
+            logger.critical(
+                f"Unexpected response from {url} (HTTP {response.status_code})."
+            )
+            sys.exit(1)
+        with open(checker, "wb") as f:
+            f.write(response.content)
         _run_command(git_command)
         git_dir = os.path.join(tmpdir, pkg_name)
         os.chdir(git_dir)
@@ -931,7 +941,7 @@ def check_and_update_bug_attachments(
         # It should generate some debdiff so the return code should be 1 unless comparing to oem-qemu-meta itself.
         logger.debug(f"TZ={args.tz}")
         content, _, _ = _run_command(
-            ["bash", "oem-metapackage-mir-check", dsc],
+            ["bash", checker, dsc],
             returncode=(1,),
             env=dict(os.environ, TZ=args.tz),
         )
