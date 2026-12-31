@@ -61,6 +61,26 @@ def remove_prefix(s, prefix):
     return s.removeprefix(prefix)
 
 
+def ensure_lintian_overrides(meta: str, debian_dir: str) -> bool:
+    """Create the default overrides unless the package already supplies its own."""
+    if os.path.lexists(os.path.join(debian_dir, f"{meta}.lintian-overrides")):
+        return False
+    try:
+        with open(os.path.join(debian_dir, "lintian-overrides"), "x") as f:
+            f.write(
+                f"""# The OEM metapackage enables the vendor APT archive for hardware support.
+{meta}: package-installs-apt-sources
+# Ubuntu uses Modaliases to match this metapackage to supported hardware.
+{meta}: unknown-field Modaliases
+# Ubuntu uses this field to select the kernel flavour for the hardware.
+{meta}: unknown-field Ubuntu-Oem-Kernel-Flavour
+"""
+            )
+    except FileExistsError:
+        return False
+    return True
+
+
 def yes_or_ask(yes: bool, message: str) -> bool:
     if yes:
         if sys.stdout.isatty():

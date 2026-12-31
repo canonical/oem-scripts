@@ -10,7 +10,11 @@ from time import localtime, strftime
 
 from distro_info import UbuntuDistroInfo
 
-from oem_scripts import ALLOWED_KERNEL_META_LIST, remove_prefix
+from oem_scripts import (
+    ALLOWED_KERNEL_META_LIST,
+    ensure_lintian_overrides,
+    remove_prefix,
+)
 from oem_scripts.logging import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -514,19 +518,7 @@ License: GPL-3
             f.write(f"oem-flavour.cfg /usr/share/{meta}/\n")
         f.write(f"{source_file} /etc/apt/sources.list.d/\n")
 
-    with open("lintian-overrides", "w") as f:
-        f.write(
-            "# The OEM metapackage enables the vendor APT archive for hardware support.\n"
-        )
-        f.write(f"{meta}: package-installs-apt-sources\n")
-        f.write(
-            "# Ubuntu uses Modaliases to match this metapackage to supported hardware.\n"
-        )
-        f.write(f"{meta}: unknown-field Modaliases\n")
-        f.write(
-            "# Ubuntu uses this field to select the kernel flavour for the hardware.\n"
-        )
-        f.write(f"{meta}: unknown-field Ubuntu-Oem-Kernel-Flavour\n")
+    ensure_lintian_overrides(meta, ".")
 
     with open("modaliases", "w") as f:
         if "bios_id" in vars(args):

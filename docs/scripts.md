@@ -36,6 +36,7 @@ Scripts install to `/usr/bin` (except `config.sh`, see below). Most scripts prin
 
 - `oem-meta-packages`: manages OEM meta-packages with the subcommands `collect`, `list`, `subscribe`, `unsubscribe`, `staging-copy`, `create` and `update`. Common options: `--dry-run`, `--yes`, `--apt-dir`, `--series`.
   Example: `oem-meta-packages collect oem-qemu-meta --output oem-qemu-meta.json`
+  `update` adds `debian/lintian-overrides` to the OEM branch if neither that file nor `debian/<package>.lintian-overrides` exists. It preserves existing overrides and skips the bootstrap branch.
   Requires: Launchpad credentials in the `[oem-scripts]` section of `~/.config/oem-scripts/config.ini` (`launchpad-api get people/+me` creates it), network. Access to private archives needs a `[private]` section in the same file (see `oem-meta-packages --help`).
 - `bootstrap-meta`: creates and updates the MIR and SRU Launchpad bugs of an OEM meta-package and updates its Git branch. Subcommands: `create-mir-bug`, `update-mir-bug`, `create-sru-bug`, `update-sru-bug`, `update-sru-git`. The `*-mir-*` subcommands are marked work in progress in the help text.
   Example: `bootstrap-meta create-sru-bug PLATFORM_JSON --kernel linux-generic-hwe-20.04`

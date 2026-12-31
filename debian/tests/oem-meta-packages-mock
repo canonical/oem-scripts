@@ -1,0 +1,123 @@
+#!/usr/bin/python3
+"""Exercise update against a disposable OEM checkout without Launchpad or builds."""
+
+import json
+import os
+import runpy
+import shutil
+import subprocess
+import sys
+from contextlib import suppress
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+from oem_scripts import _run_command
+
+META = "oem-somerville-sample-meta"
+KERNEL = "linux-oem-24.04"
+
+
+class CommitReady(Exception):
+    """Stop before tagging and building the package."""
+
+
+def update(repo):
+    def run(command, *args, **kwargs):
+        if list(command[:2]) == ["git", "clone"]:
+            # Keep the checkout available for inspection after update cleans up.
+            assert command[command.index("-b") + 1] == "sample-noble-oem"
+            Path(command[-1]).symlink_to(repo, target_is_directory=True)
+            return "", "", 0
+        if command == ["gbp", "tag"]:
+            raise CommitReady
+        return _run_command(command, *args, **kwargs)
+
+    data = dict.fromkeys(
+        ["archive", "kernel_flavour", "fingerprint", "market_name"], ""
+    )
+    version = subprocess.check_output(
+        ["dpkg-parsechangelog", "-SVersion"], cwd=repo, text=True
+    ).strip()
+    data.update(version=version, kernel_meta=KERNEL)
+    info = {
+        "bootstrap": dict.fromkeys(["git", "ppa", "proposed", "ubuntu"], data),
+        "oem": dict.fromkeys(["git", "ppa", "devel", "staging", "public"], data),
+        "old_desc": "",
+        "new_desc": "",
+        "product_names": [],
+    }
+    response = Mock(status_code=200, text=json.dumps({META: info}))
+    script = shutil.which("oem-meta-packages")
+    argv = [script, "--dry-run", "--use-cache", "--series", "noble", "update", META]
+    with (
+        patch.object(sys, "argv", argv),
+        patch("oem_scripts.LaunchpadLogin.LaunchpadLogin"),
+        patch("requests.get", return_value=response),
+        patch("oem_scripts._run_command", run),
+        suppress(CommitReady),
+    ):
+        runpy.run_path(script, run_name="__main__")
+
+
+def test_update(root):
+    config = root / ".config/oem-scripts/config.ini"
+    config.parent.mkdir(parents=True)
+    config.write_text("[private]\n")
+    subprocess.run(
+        [
+            "pkg-somerville-meta",
+            "-p",
+            "sample",
+            "-s",
+            "noble",
+            "-k",
+            KERNEL,
+            "--jira",
+            "SOMERVILLE-1",
+            "1234",
+        ],
+        cwd=root,
+        check=True,
+    )
+    repo = root / META
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+    path = repo / "debian/lintian-overrides"
+    original = path.read_bytes()
+    assert f"{META}: package-installs-apt-sources" in original.decode().splitlines()
+    git("rm", "debian/lintian-overrides")
+    git("commit", "-m", "Simulate a package generated before 2.77")
+    update(repo)
+    assert path.read_bytes() == original
+    assert git("diff", "--name-only", "HEAD^", "HEAD").splitlines() == [
+        "debian/changelog",
+        "debian/lintian-overrides",
+    ]
+    assert "debian/lintian-overrides" in git("log", "-1", "--format=%s")
+
+    def assert_unchanged():
+        head = git("rev-parse", "HEAD")
+        update(repo)
+        assert git("rev-parse", "HEAD") == head
+        assert not git("status", "--porcelain")
+
+    assert_unchanged()
+    path.write_text("# Platform-specific overrides\n")
+    git("commit", "-am", "Customize overrides")
+    assert_unchanged()
+    git("mv", "debian/lintian-overrides", f"debian/{META}.lintian-overrides")
+    git("commit", "-m", "Use package-specific overrides")
+    assert_unchanged()
+
+
+with TemporaryDirectory() as tmp, patch.dict(
+    os.environ, HOME=tmp, DEBFULLNAME="Test User", DEBEMAIL="test@example.org"
+):
+    start = Path.cwd()
+    try:
+        test_update(Path(tmp))
+    finally:
+        os.chdir(start)
