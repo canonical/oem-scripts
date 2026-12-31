@@ -6,7 +6,7 @@ Tests:
 Depends: @, ubuntu-dev-tools, git-buildpackage
 
 # Offline counterparts of the Launchpad tests further down. They drive the same
-# code paths against debian/tests/lp-mock-server, so they need neither
+# code paths with local fixtures, so they need neither
 # credentials nor network access, and they are what gates the package.
 Tests:
  get-private-ppa-mock,
@@ -14,6 +14,10 @@ Tests:
  lp-api-mock,
  lp-dl-attm-mock
 Depends: @, python3
+
+Tests: oem-meta-packages-mock
+Depends: @, python3, devscripts, git
+Restrictions: allow-stderr
 
 Tests:
  review-merge-proposal,
